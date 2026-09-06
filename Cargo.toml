@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/mira-markdown", "crates/mira-ratatui", "crates/mira-viewer"]
+default-members = ["crates/mira-viewer"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+repository = "https://github.com/karanabe/mira"
+
+[workspace.dependencies]
+mira-markdown = { version = "0.1.0", path = "crates/mira-markdown" }
+mira-ratatui = { version = "0.1.0", path = "crates/mira-ratatui" }
+ratatui-core = { version = "0.1.2", default-features = false }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[profile.dev]
+debug = 1

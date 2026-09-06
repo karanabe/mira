@@ -1,0 +1,21 @@
+[package]
+name = "mira-markdown"
+description = "Owned Markdown documents and shared navigation metadata for Mira"
+documentation = "https://docs.rs/mira-markdown"
+homepage = "https://github.com/karanabe/mira"
+readme = "README.md"
+keywords = ["markdown", "commonmark", "parser", "document-model"]
+categories = ["text-processing", "parser-implementations"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+[dependencies]
+pulldown-cmark = { version = "0.13.4", default-features = false }
+percent-encoding = "2.3"
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

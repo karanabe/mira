@@ -1,0 +1,35 @@
+[package]
+name = "mira-viewer"
+description = "mira: a local read-only Markdown viewer for terminal and browser"
+homepage = "https://github.com/karanabe/mira"
+readme = "README.md"
+keywords = ["markdown", "viewer", "tui", "terminal", "web"]
+categories = ["command-line-utilities", "text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+[[bin]]
+name = "mira"
+path = "src/main.rs"
+[dependencies]
+mira-markdown.workspace = true
+mira-ratatui.workspace = true
+ratatui.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs"] }
+topcoat = { version = "=0.7.0", default-features = false, features = ["serve", "sse"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ignore = "0.4"
+notify = "8.2"
+percent-encoding = "2.3"
+blake3 = "1.8"
+open = "5.3"
+cap-std = "4"
+[dev-dependencies]
+tempfile = "3"
+[lints]
+workspace = true

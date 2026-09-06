@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>mira · Markdown viewer</title><link rel="stylesheet" href="/style.css"><script src="/vendor/mermaid.min.js" defer></script><script src="/app.js" defer></script></head>
+<body>
+<header><a class="brand" href="/">mira<span> / Markdown viewer</span></a><div class="nav-searches" role="search" aria-label="Markdown search"><label><span class="visually-hidden">Find a file</span><input id="filter" type="search" placeholder="Find file…" autocomplete="off"></label><label><span class="visually-hidden">Find text in document</span><input id="text-search" type="search" placeholder="Find text…" autocomplete="off"></label><output id="search-count" for="text-search" aria-live="polite"></output></div><span id="connection" role="status">Connecting…</span><button id="files-button" type="button" aria-controls="sidebar" aria-expanded="true">Files</button><button id="back" type="button">Back</button></header>
+<div class="workspace">
+<aside id="sidebar" aria-label="File navigation"><div class="sidebar-header"><h2>Files</h2><button id="close-sidebar" class="sidebar-collapse" type="button" aria-label="Collapse file sidebar" title="Collapse file sidebar"><span aria-hidden="true">‹‹‹</span></button></div><nav id="files" aria-label="Markdown files"></nav><p id="file-count"></p></aside>
+<main id="reader" tabindex="-1"><div class="document-header"><span id="filename">Your documents</span><details id="contents"><summary>Contents</summary><nav id="headings" aria-label="Document contents"></nav></details></div><article id="document"><h1>Opening your Markdown…</h1></article></main>
+</div>
+<div id="notice" role="status" aria-live="polite" hidden></div>
+</body></html>

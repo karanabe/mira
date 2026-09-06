@@ -1,0 +1,9 @@
+/target/
+/coverage/
+/plans/
+/.agents/
+/.codex/
+.DS_Store
+.env
+.env.*
+!.env.example

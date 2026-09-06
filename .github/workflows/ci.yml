@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+      - run: cargo fmt --all -- --check
+      - run: cargo check --workspace --all-features
+      - run: cargo test --workspace --all-features
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo doc --workspace --all-features --no-deps
+      - name: Verify packaged license copies
+        run: |
+          cmp LICENSE crates/mira-markdown/LICENSE
+          cmp LICENSE crates/mira-ratatui/LICENSE
+          cmp LICENSE crates/mira-viewer/LICENSE
+      - name: Verify reusable crates independently
+        run: |
+          cargo check -p mira-markdown
+          cargo check -p mira-ratatui --lib
+          cargo run -p mira-ratatui --example embedded -- --buffer
