@@ -2,48 +2,60 @@
 #![deny(missing_docs)]
 
 mod layout;
+mod text;
 mod widget;
 
 pub use layout::{
-    CodePolicy, HeadingPosition, Layout, LayoutError, LinkPosition, Options, TablePolicy, Theme,
+    CellRange, CodePolicy, DocumentRow, HeadingPosition, Layout, LayoutError, LayoutOptions,
+    LineLimit, LineLimitError, LinkPosition, TablePolicy, Theme,
 };
-use mira_markdown::Document;
+pub use markdown_model::{Document, HeadingId, LinkId, ParseError};
 use std::sync::Arc;
+pub use text::sanitize_terminal_text;
 pub use widget::{MarkdownWidget, ViewState};
 
 /// A parsed document with a single width-dependent layout cache.
 ///
-/// Construction parses at most once. [`Markdown::prepare`] retains one layout;
-/// changing the document, width, or options invalidates it. Scrolling and link
-/// selection live in [`ViewState`] and never parse or lay out content.
-pub struct Markdown {
+/// Construction parses at most once. [`MarkdownView::prepare`] retains one
+/// layout; changing the document, width, or options invalidates it. Scrolling
+/// and link selection live in [`ViewState`] and never parse or lay out content.
+#[derive(Debug)]
+pub struct MarkdownView {
     document: Arc<Document>,
-    options: Options,
+    options: LayoutOptions,
     cached: Option<Layout>,
 }
-impl Markdown {
-    /// Parses an in-memory string with [`mira_markdown::Limits::default`].
+impl MarkdownView {
+    /// Parses an in-memory string with [`markdown_model::ParseLimits::default`].
     ///
     /// The resulting document owns its content. This method is synchronous and
     /// performs no I/O.
     ///
     /// # Errors
-    /// Returns [`LayoutError::Parse`] if the source exceeds a parser resource
-    /// limit. Layout errors cannot occur until [`Markdown::prepare`] is called.
-    pub fn new(source: &str) -> Result<Self, LayoutError> {
+    /// Returns [`ParseError`] if the source exceeds a parser resource limit.
+    /// Layout errors cannot occur until [`MarkdownView::prepare`] is called.
+    pub fn new(source: &str) -> Result<Self, ParseError> {
         Ok(Self::from_document(Arc::new(Document::parse(source)?)))
     }
     /// Uses an existing shared document without parsing or I/O.
     pub fn from_document(document: Arc<Document>) -> Self {
         Self {
             document,
-            options: Options::default(),
+            options: LayoutOptions::default(),
             cached: None,
         }
     }
-    /// Returns the exact shared document from which headings and links originate.
-    pub fn document(&self) -> &Arc<Document> {
+    /// Returns the document from which headings and links originate.
+    pub fn document(&self) -> &Document {
         &self.document
+    }
+    /// Returns the exact shared document retained by this view.
+    pub const fn shared_document(&self) -> &Arc<Document> {
+        &self.document
+    }
+    /// Returns the current appearance and wrapping policy.
+    pub const fn options(&self) -> &LayoutOptions {
+        &self.options
     }
     /// Replaces the document and unconditionally discards the cached layout.
     pub fn set_document(&mut self, document: Arc<Document>) {
@@ -54,7 +66,7 @@ impl Markdown {
     ///
     /// A value equal to the current options preserves the cached layout;
     /// different options discard it.
-    pub fn set_options(&mut self, options: Options) {
+    pub fn set_options(&mut self, options: LayoutOptions) {
         if self.options != options {
             self.options = options;
             self.cached = None;

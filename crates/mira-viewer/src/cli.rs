@@ -1,6 +1,6 @@
 use crate::watch::WatchMode;
 use clap::{Parser, ValueEnum};
-use std::{net::IpAddr, path::PathBuf};
+use std::{fmt, net::IpAddr, path::PathBuf, time::Duration};
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub(crate) enum Ui {
@@ -28,6 +28,39 @@ impl BaseColor {
             Self::Gray => "gray",
         }
     }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PollInterval(Duration);
+impl PollInterval {
+    const MIN_MILLIS: u64 = 100;
+    const MAX_MILLIS: u64 = 60_000;
+
+    pub(crate) const fn duration(self) -> Duration {
+        self.0
+    }
+}
+impl Default for PollInterval {
+    fn default() -> Self {
+        Self(Duration::from_millis(250))
+    }
+}
+impl fmt::Display for PollInterval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.as_millis().fmt(f)
+    }
+}
+fn parse_poll_interval(value: &str) -> Result<PollInterval, String> {
+    let milliseconds = value
+        .parse::<u64>()
+        .map_err(|_| "poll interval must be an integer number of milliseconds".to_owned())?;
+    if !(PollInterval::MIN_MILLIS..=PollInterval::MAX_MILLIS).contains(&milliseconds) {
+        return Err(format!(
+            "poll interval must be between {} and {} milliseconds",
+            PollInterval::MIN_MILLIS,
+            PollInterval::MAX_MILLIS
+        ));
+    }
+    Ok(PollInterval(Duration::from_millis(milliseconds)))
 }
 #[derive(Debug, Parser)]
 #[command(
@@ -61,8 +94,8 @@ pub(crate) struct Args {
     #[arg(long, value_enum, default_value = "native")]
     pub watch: WatchMode,
     /// Reconciliation interval in milliseconds (100..60000)
-    #[arg(long, default_value_t = 250, value_parser = clap::value_parser!(u64).range(100..=60000))]
-    pub poll_interval: u64,
+    #[arg(long, default_value_t = PollInterval::default(), value_parser = parse_poll_interval)]
+    pub poll_interval: PollInterval,
     /// Hide change notices; automatic reloading remains active
     #[arg(long)]
     pub no_notifications: bool,
@@ -94,5 +127,22 @@ mod tests {
             );
         }
         assert!(Args::try_parse_from(["mira", "--color", "orange"]).is_err());
+    }
+
+    #[test]
+    fn poll_interval_is_typed_and_bounded_at_the_cli_boundary() {
+        assert_eq!(
+            Args::try_parse_from(["mira"])
+                .unwrap()
+                .poll_interval
+                .duration(),
+            Duration::from_millis(250)
+        );
+        for value in ["100", "60000"] {
+            assert!(Args::try_parse_from(["mira", "--poll-interval", value]).is_ok());
+        }
+        for value in ["99", "60001", "1.5", "soon"] {
+            assert!(Args::try_parse_from(["mira", "--poll-interval", value]).is_err());
+        }
     }
 }

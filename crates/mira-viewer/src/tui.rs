@@ -1,10 +1,9 @@
 use crate::{
     AppError,
-    files::{Destination, is_markdown, resolve},
+    files::{Anchor, Destination, RootRelativePath, resolve},
     repository::{Shared, Update},
 };
-use mira_markdown::terminal_text;
-use mira_ratatui::{Markdown, ViewState};
+use markdown_ratatui::{DocumentRow, MarkdownView, ViewState, sanitize_terminal_text};
 use ratatui::{
     Frame,
     crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
@@ -44,14 +43,14 @@ enum Panel {
     Help,
 }
 struct Visit {
-    path: String,
-    scroll: usize,
+    path: RootRelativePath,
+    scroll: DocumentRow,
 }
 struct Browser {
     shared: Shared,
-    files: Vec<String>,
-    path: String,
-    markdown: Option<Markdown>,
+    files: Vec<RootRelativePath>,
+    path: Option<RootRelativePath>,
+    markdown: Option<MarkdownView>,
     view: ViewState,
     panel: Panel,
     filter: String,
@@ -70,7 +69,7 @@ impl Browser {
         let mut browser = Self {
             shared,
             files: snapshot.files,
-            path: String::new(),
+            path: None,
             markdown: None,
             view: ViewState::default(),
             panel: Panel::Document,
@@ -90,37 +89,37 @@ impl Browser {
         }
         Ok(browser)
     }
-    fn visible_files(&self) -> Vec<String> {
+    fn visible_files(&self) -> Vec<RootRelativePath> {
         let filter = self.filter.to_lowercase();
         self.files
             .iter()
-            .filter(|p| p.to_lowercase().contains(&filter))
+            .filter(|path| path.as_str().to_lowercase().contains(&filter))
             .cloned()
             .collect()
     }
     async fn open(
         &mut self,
-        path: String,
-        anchor: Option<String>,
+        path: RootRelativePath,
+        anchor: Option<Anchor>,
         remember: bool,
     ) -> Result<(), AppError> {
-        if remember && !self.path.is_empty() {
+        if remember && let Some(current) = self.path.clone() {
             self.history.push_back(Visit {
-                path: self.path.clone(),
-                scroll: self.view.scroll,
+                path: current,
+                scroll: self.view.scroll(),
             });
             if self.history.len() > 100 {
                 self.history.pop_front();
             }
         }
-        self.path = path.clone();
+        self.path = Some(path.clone());
         self.view = ViewState::default();
         self.panel = Panel::Document;
         match self.shared.access(move |r| r.document(&path)).await? {
             Ok(document) => {
-                self.markdown = Some(Markdown::from_document(document));
+                self.markdown = Some(MarkdownView::from_document(document));
                 if let Some(anchor) = anchor {
-                    self.jump(&anchor)?;
+                    self.jump(anchor.as_str())?;
                 }
             }
             Err(error) => {
@@ -133,8 +132,12 @@ impl Browser {
     fn jump(&mut self, anchor: &str) -> Result<(), AppError> {
         if let Some(markdown) = &mut self.markdown {
             let layout = markdown.prepare(self.width)?;
-            if let Some(heading) = layout.headings().iter().find(|h| h.id == anchor) {
-                self.view.scroll = heading.row;
+            if let Some(heading) = layout
+                .headings()
+                .iter()
+                .find(|heading| heading.heading_id().as_str() == anchor)
+            {
+                self.view.scroll_to(heading.row());
                 self.view.clamp(layout, self.height);
             } else {
                 self.status = format!("Anchor not found: {anchor}");
@@ -164,30 +167,43 @@ impl Browser {
                     .changed
                     .iter()
                     .take(3)
-                    .cloned()
+                    .map(RootRelativePath::as_str)
                     .collect::<Vec<_>>()
                     .join(", ")
             );
         } else {
             self.status = READY_STATUS.into();
         }
-        if self.path.is_empty() {
+        if self.path.is_none() {
             if let Some(path) = preferred(&self.files) {
                 self.open(path, None, false).await?;
             }
-        } else if update.changed.contains(&self.path) || self.markdown.is_none() {
+        } else if self
+            .path
+            .as_ref()
+            .is_some_and(|path| update.changed.contains(path))
+            || self.markdown.is_none()
+        {
             let retained = if let Some(markdown) = &mut self.markdown {
                 markdown
                     .prepare(self.width)?
                     .headings()
                     .iter()
                     .rev()
-                    .find(|h| h.row <= self.view.scroll)
-                    .map(|h| (h.id.clone(), self.view.scroll - h.row))
+                    .find(|heading| heading.row() <= self.view.scroll())
+                    .map(|heading| {
+                        (
+                            heading.heading_id().clone(),
+                            self.view.scroll().index() - heading.row().index(),
+                        )
+                    })
             } else {
                 None
             };
-            let path = self.path.clone();
+            let path = self
+                .path
+                .clone()
+                .expect("the selected path was checked above");
             match self.shared.access(move |r| r.document(&path)).await? {
                 Ok(document) => {
                     // Preserve link selection by destination/label, not a stale ID.
@@ -196,21 +212,22 @@ impl Browser {
                         .as_ref()
                         .and_then(|m| {
                             self.view
-                                .selected_link
-                                .and_then(|i| m.document().links().get(i))
+                                .selected_link()
+                                .and_then(|id| m.document().link(id))
                         })
-                        .map(|l| (l.destination.clone(), l.text.clone()));
-                    self.view.selected_link = selected.and_then(|(destination, text)| {
+                        .map(|link| (link.destination().clone(), link.text().to_owned()));
+                    let selected_link = selected.and_then(|(destination, text)| {
                         document
                             .links()
                             .iter()
-                            .find(|l| l.destination == destination && l.text == text)
-                            .map(|l| l.id)
+                            .find(|link| link.destination() == &destination && link.text() == text)
+                            .map(markdown_model::Link::id)
                     });
+                    self.view.select_link(selected_link);
                     if let Some(markdown) = &mut self.markdown {
                         markdown.set_document(document);
                     } else {
-                        self.markdown = Some(Markdown::from_document(document));
+                        self.markdown = Some(MarkdownView::from_document(document));
                     }
                     let layout = self
                         .markdown
@@ -218,9 +235,14 @@ impl Browser {
                         .expect("document was just installed")
                         .prepare(self.width)?;
                     if let Some((id, offset)) = retained
-                        && let Some(heading) = layout.headings().iter().find(|h| h.id == id)
+                        && let Some(heading) = layout
+                            .headings()
+                            .iter()
+                            .find(|heading| heading.heading_id() == &id)
                     {
-                        self.view.scroll = heading.row.saturating_add(offset);
+                        self.view.scroll_to(DocumentRow::new(
+                            heading.row().index().saturating_add(offset),
+                        ));
                     }
                     self.view.clamp(layout, self.height);
                 }
@@ -240,27 +262,29 @@ impl Browser {
             if count == 0 {
                 return Ok(());
             }
-            let id = match self.view.selected_link {
-                Some(id) if backwards => (id + count - 1) % count,
-                Some(id) => (id + 1) % count,
+            let index = match self.view.selected_link().map(|id| id.index()) {
+                Some(index) if backwards => (index + count - 1) % count,
+                Some(index) => (index + 1) % count,
                 None if backwards => count - 1,
                 None => 0,
             };
-            self.view.selected_link = Some(id);
-            let destination = markdown.document().links()[id].destination.clone();
+            let link = &markdown.document().links()[index];
+            let id = link.id();
+            self.view.select_link(Some(id));
+            let destination = link.destination().clone();
             if let Some(position) = markdown
                 .prepare(self.width)?
                 .links()
                 .iter()
-                .find(|p| p.id == id)
+                .find(|position| position.link_id() == id)
             {
-                self.view.reveal(position.row, self.height);
+                self.view.reveal(position.row(), self.height);
             }
             self.status = format!(
                 "Link {}/{} · {} · Enter to open",
-                id + 1,
+                index + 1,
                 count,
-                terminal_text(&destination)
+                sanitize_terminal_text(destination.as_str())
             );
         }
         Ok(())
@@ -271,19 +295,22 @@ impl Browser {
             .as_ref()
             .and_then(|m| {
                 self.view
-                    .selected_link
-                    .and_then(|i| m.document().links().get(i))
+                    .selected_link()
+                    .and_then(|id| m.document().link(id))
             })
-            .map(|l| l.destination.clone());
+            .map(|link| link.destination().clone());
         if let Some(target) = target {
-            match resolve(&self.path, &target) {
-                Ok(Destination::Local { path, anchor }) if is_markdown(&path) => {
+            let Some(current) = self.path.as_ref() else {
+                return Ok(());
+            };
+            match resolve(current, target.as_str()) {
+                Ok(Destination::Local { path, anchor }) if path.is_markdown() => {
                     self.open(path, anchor, true).await?
                 }
                 Ok(Destination::Local { .. }) => {
                     self.status = "Only .md and .markdown links can be opened in the TUI".into();
                 }
-                Ok(Destination::External(url)) => match open::that_detached(&url) {
+                Ok(Destination::External(url)) => match open::that_detached(url.as_str()) {
                     Ok(()) => self.status = format!("Opened {url}"),
                     Err(error) => self.status = format!("Could not open external link: {error}"),
                 },
@@ -295,7 +322,7 @@ impl Browser {
     async fn back(&mut self) -> Result<(), AppError> {
         if let Some(visit) = self.history.pop_back() {
             self.open(visit.path, None, false).await?;
-            self.view.scroll = visit.scroll;
+            self.view.scroll_to(visit.scroll);
         } else {
             self.panel = Panel::Files;
         }
@@ -377,26 +404,16 @@ impl Browser {
             return Ok(false);
         }
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.view.scroll = self.view.scroll.saturating_add(1)
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.view.scroll = self.view.scroll.saturating_sub(1)
-            }
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.view.scroll = self
-                    .view
-                    .scroll
-                    .saturating_add(usize::from(self.height).saturating_sub(1))
-            }
-            KeyCode::PageUp => {
-                self.view.scroll = self
-                    .view
-                    .scroll
-                    .saturating_sub(usize::from(self.height).saturating_sub(1))
-            }
-            KeyCode::Home | KeyCode::Char('g') => self.view.scroll = 0,
-            KeyCode::End | KeyCode::Char('G') => self.view.scroll = usize::MAX,
+            KeyCode::Down | KeyCode::Char('j') => self.view.scroll_forward(1),
+            KeyCode::Up | KeyCode::Char('k') => self.view.scroll_backward(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => self
+                .view
+                .scroll_forward(usize::from(self.height).saturating_sub(1)),
+            KeyCode::PageUp => self
+                .view
+                .scroll_backward(usize::from(self.height).saturating_sub(1)),
+            KeyCode::Home | KeyCode::Char('g') => self.view.scroll_to(DocumentRow::default()),
+            KeyCode::End | KeyCode::Char('G') => self.view.scroll_to_end(),
             KeyCode::Tab => self.select_link(false)?,
             KeyCode::BackTab => self.select_link(true)?,
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => self.follow().await?,
@@ -415,7 +432,11 @@ impl Browser {
         ])
         .areas(frame.area());
         frame.render_widget(
-            Paragraph::new(format!(" mira · {}", terminal_text(&self.path))).style(
+            Paragraph::new(format!(
+                " mira · {}",
+                self.path.as_ref().map_or("", RootRelativePath::as_str)
+            ))
+            .style(
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
@@ -434,13 +455,13 @@ impl Browser {
                 &mut self.view,
             );
         } else {
-            frame.render_widget(Paragraph::new(if self.path.is_empty() { "No Markdown files. Add a .md or .markdown file under this root.\nPress f for Files; q to quit." } else { "Document unavailable. It may have been deleted, renamed or excluded.\nPress f to choose another document. This path will reopen if it returns." }), content);
+            frame.render_widget(Paragraph::new(if self.path.is_none() { "No Markdown files. Add a .md or .markdown file under this root.\nPress f for Files; q to quit." } else { "Document unavailable. It may have been deleted, renamed or excluded.\nPress f to choose another document. This path will reopen if it returns." }), content);
         }
         if self.panel == Panel::Files {
             frame.render_widget(Clear, body);
             let title = format!(
                 " Files · / Filter: {}{} · Enter Open · Esc Close ",
-                terminal_text(&self.filter),
+                sanitize_terminal_text(&self.filter),
                 if self.filtering { "▏" } else { "" }
             );
             let visible = self.visible_files();
@@ -450,7 +471,7 @@ impl Browser {
             let list = List::new(
                 visible
                     .iter()
-                    .map(|p| ListItem::new(terminal_text(p)))
+                    .map(|path| ListItem::new(sanitize_terminal_text(path.as_str())))
                     .collect::<Vec<_>>(),
             )
             .block(Block::bordered().title(title))
@@ -469,8 +490,8 @@ impl Browser {
         }
         let line = format!(
             " {} · row {}",
-            terminal_text(&self.status).replace('\n', " "),
-            self.view.scroll.saturating_add(1)
+            sanitize_terminal_text(&self.status).replace('\n', " "),
+            self.view.scroll().index().saturating_add(1)
         );
         frame.render_widget(
             Paragraph::new(line).style(Style::default().fg(Color::DarkGray)),
@@ -479,13 +500,16 @@ impl Browser {
         Ok(())
     }
 }
-fn preferred(files: &[String]) -> Option<String> {
+fn preferred(files: &[RootRelativePath]) -> Option<RootRelativePath> {
     files
         .iter()
-        .find(|p| p.eq_ignore_ascii_case("readme.md") || p.eq_ignore_ascii_case("readme.markdown"))
+        .find(|path| {
+            path.as_str().eq_ignore_ascii_case("readme.md")
+                || path.as_str().eq_ignore_ascii_case("readme.markdown")
+        })
         .or_else(|| {
-            files.iter().find(|p| {
-                p.rsplit('/').next().is_some_and(|n| {
+            files.iter().find(|path| {
+                path.as_str().rsplit('/').next().is_some_and(|n| {
                     n.eq_ignore_ascii_case("readme.md") || n.eq_ignore_ascii_case("readme.markdown")
                 })
             })
@@ -560,8 +584,8 @@ mod tests {
         browser.width = 60;
         browser.height = 10;
         browser.jump("place").unwrap();
-        let before = browser.view.scroll;
-        assert!(before > 0);
+        let before = browser.view.scroll();
+        assert!(before.index() > 0);
         std::fs::write(
             dir.path().join("README.md"),
             text.replace("# Top", "# Top\n\nInserted paragraph"),
@@ -575,21 +599,21 @@ mod tests {
             .await
             .unwrap();
         browser.refresh(&update).await.unwrap();
-        assert!(browser.view.scroll >= before);
+        assert!(browser.view.scroll() >= before);
         assert!(browser.status.contains("Updated"));
         browser
             .key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
             .await
             .unwrap();
-        assert_eq!(browser.view.selected_link, Some(0));
+        assert_eq!(browser.view.selected_link().map(|id| id.index()), Some(0));
         browser
             .key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .await
             .unwrap();
-        assert_eq!(browser.path, "other.md");
+        assert_eq!(browser.path.as_ref().unwrap().as_str(), "other.md");
         browser.back().await.unwrap();
-        assert_eq!(browser.path, "README.md");
-        assert!(browser.view.scroll >= before);
+        assert_eq!(browser.path.as_ref().unwrap().as_str(), "README.md");
+        assert!(browser.view.scroll() >= before);
         let backend = ratatui::backend::TestBackend::new(64, 14);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| browser.draw(frame).unwrap()).unwrap();
@@ -618,7 +642,7 @@ mod tests {
             .await
             .unwrap();
         browser.refresh(&update).await.unwrap();
-        assert_eq!(browser.path, "README.md");
+        assert_eq!(browser.path.as_ref().unwrap().as_str(), "README.md");
         assert!(browser.markdown.is_none());
         assert!(browser.status.contains("unavailable"));
     }
@@ -638,7 +662,9 @@ mod tests {
             .unwrap();
         browser.refresh(&update).await.unwrap();
         assert_eq!(
-            browser.markdown.as_ref().unwrap().document().headings()[0].id,
+            browser.markdown.as_ref().unwrap().document().headings()[0]
+                .id()
+                .as_str(),
             "after"
         );
         assert!(!browser.status.contains("Updated"));
@@ -657,7 +683,7 @@ mod tests {
         let mut browser = Browser::new(shared, true).await.unwrap();
         browser.select_link(false).unwrap();
         browser.follow().await.unwrap();
-        assert_eq!(browser.path, "README.md");
+        assert_eq!(browser.path.as_ref().unwrap().as_str(), "README.md");
         assert!(browser.history.is_empty());
         assert!(browser.status.contains("Only .md and .markdown"));
     }

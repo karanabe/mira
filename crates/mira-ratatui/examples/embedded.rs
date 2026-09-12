@@ -1,5 +1,5 @@
 //! A complete consumer: terminal, input, keys and placement belong to this app.
-use mira_ratatui::{LayoutError, Markdown, ViewState};
+use markdown_ratatui::{LayoutError, MarkdownView, ParseError, ViewState};
 use ratatui::{
     crossterm::event::{self, Event, KeyCode},
     layout::{Constraint, Layout},
@@ -10,12 +10,14 @@ use std::{fmt, io};
 #[derive(Debug)]
 enum Error {
     Io(io::Error),
+    Parse(ParseError),
     Layout(LayoutError),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => e.fmt(f),
+            Self::Parse(e) => e.fmt(f),
             Self::Layout(e) => e.fmt(f),
         }
     }
@@ -24,6 +26,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(e) => Some(e),
+            Self::Parse(e) => Some(e),
             Self::Layout(e) => Some(e),
         }
     }
@@ -38,6 +41,11 @@ impl From<LayoutError> for Error {
         Self::Layout(e)
     }
 }
+impl From<ParseError> for Error {
+    fn from(e: ParseError) -> Self {
+        Self::Parse(e)
+    }
+}
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
@@ -45,8 +53,8 @@ impl Drop for Restore {
     }
 }
 fn main() -> Result<(), Error> {
-    let mut markdown = Markdown::new(
-        "# Embedded Markdown\n\nThe caller owns **this screen**, its state and its keys.\n\n日本語 é 👩‍💻\n\n[An inert link](https://example.com)\n\n- No files or repositories required\n- No Tokio runtime\n- No automatic link opening\n\n> Scroll with the arrows; select a link with Tab.\n\n```rust\nlet text = Markdown::new(source)?;\n```\n\nEnd of example.",
+    let mut markdown = MarkdownView::new(
+        "# Embedded Markdown\n\nThe caller owns **this screen**, its state and its keys.\n\n日本語 é 👩‍💻\n\n[An inert link](https://example.com)\n\n- No files or repositories required\n- No Tokio runtime\n- No automatic link opening\n\n> Scroll with the arrows; select a link with Tab.\n\n```rust\nlet view = MarkdownView::new(source)?;\n```\n\nEnd of example.",
     )?;
     let mut state = ViewState::default();
     if std::env::args().any(|a| a == "--buffer") {
@@ -85,9 +93,11 @@ fn main() -> Result<(), Error> {
         if let Event::Key(key) = event::read()? {
             match key.code {
                 KeyCode::Char('q') => break,
-                KeyCode::Down => state.scroll = state.scroll.saturating_add(1),
-                KeyCode::Up => state.scroll = state.scroll.saturating_sub(1),
-                KeyCode::Tab => state.selected_link = Some(0),
+                KeyCode::Down => state.scroll_forward(1),
+                KeyCode::Up => state.scroll_backward(1),
+                KeyCode::Tab => {
+                    state.select_link(markdown.document().links().first().map(|link| link.id()))
+                }
                 _ => {}
             }
         }

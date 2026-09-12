@@ -1,29 +1,77 @@
 use crate::model::*;
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind as ParsedCodeBlockKind, Event, Options, Parser, Tag};
 use std::{collections::HashSet, fmt, ops::Range};
 
 /// Resource bounds checked while parsing a document.
 ///
-/// All limits are inclusive: a source whose byte length equals `max_bytes` is
-/// accepted, as is a parser stream with exactly `max_events` events. A zero
-/// value rejects any input that consumes that resource. The effective depth is
-/// always capped at 128, even when [`Limits::max_depth`] is larger.
-#[derive(Clone, Copy, Debug)]
-pub struct Limits {
-    /// Maximum UTF-8 source bytes; defaults to 2 MiB.
-    pub max_bytes: usize,
-    /// Maximum container depth; defaults to 64, with a hard ceiling of 128.
-    pub max_depth: usize,
-    /// Maximum parser events; defaults to 200,000.
-    pub max_events: usize,
+/// All limits are inclusive: a source whose byte length equals the byte limit
+/// is accepted, as is a parser stream with exactly the event limit. A zero
+/// value rejects any input that consumes that resource. Nesting values above
+/// [`ParseLimits::MAX_NESTING_DEPTH`] are capped during construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseLimits {
+    max_source_bytes: usize,
+    max_nesting_depth: usize,
+    max_events: usize,
 }
-impl Default for Limits {
-    fn default() -> Self {
+impl ParseLimits {
+    /// The parser's absolute nesting ceiling.
+    pub const MAX_NESTING_DEPTH: usize = 128;
+
+    /// Creates a complete resource budget.
+    pub const fn new(max_source_bytes: usize, max_nesting_depth: usize, max_events: usize) -> Self {
         Self {
-            max_bytes: 2 * 1024 * 1024,
-            max_depth: 64,
-            max_events: 200_000,
+            max_source_bytes,
+            max_nesting_depth: if max_nesting_depth > Self::MAX_NESTING_DEPTH {
+                Self::MAX_NESTING_DEPTH
+            } else {
+                max_nesting_depth
+            },
+            max_events,
         }
+    }
+
+    /// Returns the maximum accepted UTF-8 source size in bytes.
+    pub const fn max_source_bytes(self) -> usize {
+        self.max_source_bytes
+    }
+
+    /// Returns the effective maximum parser-container depth.
+    pub const fn max_nesting_depth(self) -> usize {
+        self.max_nesting_depth
+    }
+
+    /// Returns the maximum accepted parser-event count.
+    pub const fn max_events(self) -> usize {
+        self.max_events
+    }
+
+    /// Replaces the source byte limit.
+    pub const fn with_max_source_bytes(mut self, bytes: usize) -> Self {
+        self.max_source_bytes = bytes;
+        self
+    }
+
+    /// Replaces the nesting limit, capped at
+    /// [`ParseLimits::MAX_NESTING_DEPTH`].
+    pub const fn with_max_nesting_depth(mut self, depth: usize) -> Self {
+        self.max_nesting_depth = if depth > Self::MAX_NESTING_DEPTH {
+            Self::MAX_NESTING_DEPTH
+        } else {
+            depth
+        };
+        self
+    }
+
+    /// Replaces the parser-event limit.
+    pub const fn with_max_events(mut self, events: usize) -> Self {
+        self.max_events = events;
+        self
+    }
+}
+impl Default for ParseLimits {
+    fn default() -> Self {
+        Self::new(2 * 1024 * 1024, 64, 200_000)
     }
 }
 /// Resource exhaustion, rather than incomplete Markdown syntax, makes parsing fail.
@@ -80,21 +128,20 @@ impl Document {
     /// # Errors
     /// Returns [`ParseError`] if the default resource limits are exceeded.
     pub fn parse(source: &str) -> Result<Self, ParseError> {
-        Self::parse_with_limits(source, Limits::default())
+        Self::parse_with_limits(source, ParseLimits::default())
     }
     /// Parses with caller-supplied resource bounds.
     ///
     /// The same Markdown extensions and ownership rules as [`Document::parse`]
-    /// apply. Depth is always capped at 128. See [`Limits`] for boundary
-    /// semantics.
+    /// apply. See [`ParseLimits`] for boundary semantics.
     ///
     /// # Errors
     /// Returns [`ParseError`] when any bound is exceeded.
-    pub fn parse_with_limits(source: &str, limits: Limits) -> Result<Self, ParseError> {
-        if source.len() > limits.max_bytes {
+    pub fn parse_with_limits(source: &str, limits: ParseLimits) -> Result<Self, ParseError> {
+        if source.len() > limits.max_source_bytes() {
             return Err(ParseError::TooLarge {
                 bytes: source.len(),
-                limit: limits.max_bytes,
+                limit: limits.max_source_bytes(),
             });
         }
         let options =
@@ -105,15 +152,15 @@ impl Document {
             .into_offset_iter()
             .enumerate()
         {
-            if count >= limits.max_events {
+            if count >= limits.max_events() {
                 return Err(ParseError::TooComplex {
-                    limit: limits.max_events,
+                    limit: limits.max_events(),
                 });
             }
             if matches!(event, Event::Start(_)) {
-                if stack.len() >= limits.max_depth.min(128) {
+                if stack.len() >= limits.max_nesting_depth() {
                     return Err(ParseError::TooDeep {
-                        limit: limits.max_depth.min(128),
+                        limit: limits.max_nesting_depth(),
                     });
                 }
                 stack.push(Node {
@@ -172,57 +219,58 @@ impl Builder {
                         suffix += 1;
                         id = format!("{slug}-{suffix}");
                     }
+                    let id = HeadingId::from_generated(id);
+                    let level = heading_level(*level);
                     self.document.headings.push(Heading {
                         id: id.clone(),
-                        level: *level as u8,
+                        level,
                         text,
-                        range: node.range.clone(),
+                        span: SourceSpan::from_range(node.range.clone()),
                     });
-                    Some(BlockKind::Heading {
-                        level: *level as u8,
-                        id,
-                        content,
-                    })
+                    Some(BlockKind::Heading { level, id, content })
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
                     Some(BlockKind::Quote(self.blocks(&node.children)))
                 }
                 Event::Start(Tag::List(start)) => Some(BlockKind::List {
-                    start: *start,
+                    kind: start.map_or(ListKind::Unordered, |start| ListKind::Ordered { start }),
                     items: node
                         .children
                         .iter()
                         .map(|item| ListItem {
-                            checked: task_marker(item),
+                            task: task_marker(item),
                             blocks: self.blocks(&item.children),
                         })
                         .collect(),
                 }),
                 Event::Start(Tag::CodeBlock(kind)) => Some(BlockKind::Code {
-                    language: match kind {
-                        CodeBlockKind::Fenced(s) => s.to_string(),
-                        CodeBlockKind::Indented => String::new(),
+                    kind: match kind {
+                        ParsedCodeBlockKind::Fenced(info) => {
+                            CodeBlockKind::Fenced(info.to_string())
+                        }
+                        ParsedCodeBlockKind::Indented => CodeBlockKind::Indented,
                     },
                     text: literal(node),
                 }),
                 Event::Start(Tag::HtmlBlock) => Some(BlockKind::Literal(literal(node))),
                 Event::Start(Tag::Table(align)) => {
-                    let mut header = Vec::new();
+                    let mut header = TableRow::from_cells(Vec::new());
                     let mut rows = Vec::new();
                     for row in &node.children {
-                        let cells = row
-                            .children
-                            .iter()
-                            .map(|cell| self.inlines(&cell.children))
-                            .collect();
+                        let cells = TableRow::from_cells(
+                            row.children
+                                .iter()
+                                .map(|cell| TableCell::from_inlines(self.inlines(&cell.children)))
+                                .collect(),
+                        );
                         if matches!(row.event, Event::Start(Tag::TableHead)) {
                             header = cells;
                         } else {
                             rows.push(cells);
                         }
                     }
-                    Some(BlockKind::Table {
-                        alignments: align
+                    Some(BlockKind::Table(Table::new(
+                        align
                             .iter()
                             .map(|a| match a {
                                 pulldown_cmark::Alignment::None => Alignment::None,
@@ -233,7 +281,7 @@ impl Builder {
                             .collect(),
                         header,
                         rows,
-                    })
+                    )))
                 }
                 Event::Rule => Some(BlockKind::Rule),
                 _ => None,
@@ -242,7 +290,7 @@ impl Builder {
                 flush(&mut pending, &mut out);
                 out.push(Block {
                     kind,
-                    range: node.range.clone(),
+                    span: SourceSpan::from_range(node.range.clone()),
                 });
             } else {
                 pending.extend(self.inlines(std::slice::from_ref(node)));
@@ -273,21 +321,21 @@ impl Builder {
                         dest_url, title, ..
                     }) => {
                         let content = self.inlines(&node.children);
-                        let id = self.document.links.len();
+                        let id = LinkId::from_index(self.document.links.len());
                         self.document.links.push(Link {
                             id,
-                            destination: dest_url.to_string(),
-                            title: title.to_string(),
+                            destination: LinkDestination::from_parser(dest_url.to_string()),
+                            title: (!title.is_empty()).then(|| title.to_string()),
                             text: plain_text(&content),
-                            range: node.range.clone(),
+                            span: SourceSpan::from_range(node.range.clone()),
                         });
                         InlineKind::Link { id, content }
                     }
                     Event::Start(Tag::Image {
                         dest_url, title, ..
                     }) => InlineKind::Image {
-                        destination: dest_url.to_string(),
-                        title: title.to_string(),
+                        destination: LinkDestination::from_parser(dest_url.to_string()),
+                        title: (!title.is_empty()).then(|| title.to_string()),
                         alt: self.inlines(&node.children),
                     },
                     Event::TaskListMarker(_) => return None,
@@ -297,7 +345,7 @@ impl Builder {
                 };
                 Some(Inline {
                     kind,
-                    range: node.range.clone(),
+                    span: SourceSpan::from_range(node.range.clone()),
                 })
             })
             .collect()
@@ -305,10 +353,10 @@ impl Builder {
 }
 fn flush(pending: &mut Vec<Inline>, blocks: &mut Vec<Block>) {
     if let (Some(first), Some(last)) = (pending.first(), pending.last()) {
-        let range = first.range.start..last.range.end;
+        let range = first.span.start()..last.span.end();
         blocks.push(Block {
             kind: BlockKind::Paragraph(std::mem::take(pending)),
-            range,
+            span: SourceSpan::from_range(range),
         });
     }
 }
@@ -325,20 +373,32 @@ fn literal(node: &Node<'_>) -> String {
         _ => node.children.iter().map(literal).collect(),
     }
 }
-fn task_marker(node: &Node<'_>) -> Option<bool> {
+fn task_marker(node: &Node<'_>) -> TaskState {
     // A nested task belongs to its own item, never to its parent.
     for child in &node.children {
         match child.event {
-            Event::TaskListMarker(checked) => return Some(checked),
+            Event::TaskListMarker(true) => return TaskState::Checked,
+            Event::TaskListMarker(false) => return TaskState::Unchecked,
             Event::Start(Tag::Paragraph) => {
-                if let Some(checked) = task_marker(child) {
-                    return Some(checked);
+                let task = task_marker(child);
+                if task != TaskState::Plain {
+                    return task;
                 }
             }
             _ => {}
         }
     }
-    None
+    TaskState::Plain
+}
+fn heading_level(level: pulldown_cmark::HeadingLevel) -> HeadingLevel {
+    match level {
+        pulldown_cmark::HeadingLevel::H1 => HeadingLevel::H1,
+        pulldown_cmark::HeadingLevel::H2 => HeadingLevel::H2,
+        pulldown_cmark::HeadingLevel::H3 => HeadingLevel::H3,
+        pulldown_cmark::HeadingLevel::H4 => HeadingLevel::H4,
+        pulldown_cmark::HeadingLevel::H5 => HeadingLevel::H5,
+        pulldown_cmark::HeadingLevel::H6 => HeadingLevel::H6,
+    }
 }
 fn slug(text: &str) -> String {
     let mut out = String::new();

@@ -1,7 +1,7 @@
-use crate::MarkdownWidget;
-use mira_markdown::{
-    Alignment, Block, BlockKind, Document, Inline, InlineKind, ParseError, plain_text,
-    terminal_text,
+use crate::{MarkdownWidget, sanitize_terminal_text};
+use markdown_model::{
+    Alignment, Block, BlockKind, Document, HeadingId, Inline, InlineKind, LinkId, ListKind, Table,
+    TableCell, TableRow, TaskState, plain_text,
 };
 use ratatui_core::style::{Color, Modifier, Style};
 use std::{fmt, ops::Range};
@@ -61,49 +61,102 @@ pub enum TablePolicy {
     /// Always stack each row's labeled cells.
     Stacked,
 }
+/// A validated maximum number of retained layout rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LineLimit(usize);
+impl LineLimit {
+    /// The largest supported retained-row budget.
+    pub const MAX: usize = 200_000;
+    /// The default retained-row budget.
+    pub const DEFAULT: Self = Self(100_000);
+
+    /// Creates a retained-row budget. Zero rejects every non-empty layout.
+    ///
+    /// # Errors
+    /// Returns [`LineLimitError`] when `lines` exceeds [`LineLimit::MAX`].
+    pub const fn new(lines: usize) -> Result<Self, LineLimitError> {
+        if lines <= Self::MAX {
+            Ok(Self(lines))
+        } else {
+            Err(LineLimitError { requested: lines })
+        }
+    }
+
+    /// Returns the maximum retained row count.
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+impl Default for LineLimit {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+impl fmt::Display for LineLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+/// An attempted line limit exceeded [`LineLimit::MAX`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineLimitError {
+    requested: usize,
+}
+impl LineLimitError {
+    /// Returns the rejected row count.
+    pub const fn requested(self) -> usize {
+        self.requested
+    }
+}
+impl fmt::Display for LineLimitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "line limit {} exceeds the maximum of {}",
+            self.requested,
+            LineLimit::MAX
+        )
+    }
+}
+impl std::error::Error for LineLimitError {}
+
 /// Appearance, wrapping, and resource policy for a [`Layout`].
 ///
-/// [`crate::Markdown`] compares the complete value when deciding whether its
-/// single cached layout can be reused.
+/// [`crate::MarkdownView`] compares the complete value when deciding whether
+/// its single cached layout can be reused.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Options {
+pub struct LayoutOptions {
     /// Styles applied during layout and link selection.
     pub theme: Theme,
     /// Code line wrapping.
     pub code: CodePolicy,
     /// Table layout and narrow-width fallback.
     pub tables: TablePolicy,
-    /// Maximum retained rows; defaults to 100,000 and is capped at 200,000.
-    ///
-    /// Setting this above 200,000 does not raise the effective limit. Setting
-    /// it to zero rejects any layout that would contain a row.
-    pub max_lines: usize,
+    /// Maximum retained rows.
+    pub line_limit: LineLimit,
 }
-impl Default for Options {
+impl Default for LayoutOptions {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
             code: CodePolicy::Wrap,
             tables: TablePolicy::Auto,
-            max_lines: 100_000,
+            line_limit: LineLimit::default(),
         }
     }
 }
-/// An error produced while parsing source or preparing terminal rows.
-#[derive(Debug)]
+/// An error produced while preparing terminal rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutError {
-    /// Source failed model resource validation.
-    Parse(ParseError),
     /// Prepared text would exceed the row budget.
     TooManyLines {
-        /// Effective retained-row limit, including the hard cap of 200,000.
-        limit: usize,
+        /// Configured retained-row limit.
+        limit: LineLimit,
     },
 }
 impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Parse(e) => e.fmt(f),
             Self::TooManyLines { limit } => write!(
                 f,
                 "layout exceeds {limit} lines; use a wider area or a smaller document"
@@ -111,19 +164,7 @@ impl fmt::Display for LayoutError {
         }
     }
 }
-impl std::error::Error for LayoutError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Parse(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-impl From<ParseError> for LayoutError {
-    fn from(e: ParseError) -> Self {
-        Self::Parse(e)
-    }
-}
+impl std::error::Error for LayoutError {}
 
 /// The terminal cells occupied by one styled run of a link.
 ///
@@ -131,31 +172,95 @@ impl From<ParseError> for LayoutError {
 /// also produce adjacent entries on the same row with the same ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkPosition {
-    /// Index in [`mira_markdown::Document::links`].
-    pub id: usize,
-    /// Zero-based document row before scrolling.
-    pub row: usize,
-    /// Half-open terminal-cell columns relative to the start of `row`.
-    pub columns: Range<u16>,
+    id: LinkId,
+    row: DocumentRow,
+    columns: CellRange,
+}
+impl LinkPosition {
+    /// Returns the identity from [`markdown_model::Document::links`].
+    pub const fn link_id(&self) -> LinkId {
+        self.id
+    }
+    /// Returns the zero-based document row before scrolling.
+    pub const fn row(&self) -> DocumentRow {
+        self.row
+    }
+    /// Returns the half-open terminal-cell columns within the row.
+    pub const fn columns(&self) -> CellRange {
+        self.columns
+    }
 }
 /// The document row at which a shared heading anchor starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadingPosition {
-    /// Anchor ID from [`mira_markdown::Document::headings`].
-    pub id: String,
-    /// Zero-based row before scrolling.
-    pub row: usize,
+    id: HeadingId,
+    row: DocumentRow,
+}
+impl HeadingPosition {
+    /// Returns the anchor ID from [`markdown_model::Document::headings`].
+    pub const fn heading_id(&self) -> &HeadingId {
+        &self.id
+    }
+    /// Returns the zero-based row before scrolling.
+    pub const fn row(&self) -> DocumentRow {
+        self.row
+    }
+}
+/// A zero-based row in a prepared Markdown document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DocumentRow(usize);
+impl DocumentRow {
+    /// Creates a document-relative row.
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+    /// Returns the zero-based row index.
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+/// A half-open range of terminal cells within one prepared row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CellRange {
+    start: u16,
+    end: u16,
+}
+impl CellRange {
+    fn new(start: u16, end: u16) -> Self {
+        debug_assert!(start <= end);
+        Self { start, end }
+    }
+    /// Returns the inclusive starting cell.
+    pub const fn start(self) -> u16 {
+        self.start
+    }
+    /// Returns the exclusive ending cell.
+    pub const fn end(self) -> u16 {
+        self.end
+    }
+    /// Returns the number of terminal cells in the range.
+    pub const fn len(self) -> u16 {
+        self.end - self.start
+    }
+    /// Returns whether the range contains no terminal cells.
+    pub const fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+    /// Returns an ordinary cell range.
+    pub const fn range(self) -> Range<u16> {
+        self.start..self.end
+    }
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Run {
     pub text: String,
     pub style: Style,
-    pub link: Option<usize>,
+    pub link: Option<LinkId>,
 }
 /// Prepared terminal rows and document-relative navigation positions.
 ///
 /// A layout owns its rendered text and styles, so the source [`Document`] and
-/// [`Options`] can be dropped after construction. Rendering never wraps or
+/// [`LayoutOptions`] can be dropped after construction. Rendering never wraps or
 /// reparses it. Prepare a new layout when the content-area width changes.
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -174,8 +279,12 @@ impl Layout {
     ///
     /// # Errors
     /// Returns [`LayoutError::TooManyLines`] before retaining more than the
-    /// effective [`Options::max_lines`] budget.
-    pub fn new(document: &Document, width: u16, options: &Options) -> Result<Self, LayoutError> {
+    /// configured [`LayoutOptions::line_limit`] budget.
+    pub fn new(
+        document: &Document,
+        width: u16,
+        options: &LayoutOptions,
+    ) -> Result<Self, LayoutError> {
         let mut builder = Builder {
             layout: Self {
                 width,
@@ -197,8 +306,8 @@ impl Layout {
                 if let Some(id) = run.link {
                     links.push(LinkPosition {
                         id,
-                        row,
-                        columns: column..end,
+                        row: DocumentRow::new(row),
+                        columns: CellRange::new(column, end),
                     });
                 }
                 column = end;
@@ -217,7 +326,7 @@ impl Layout {
     }
     /// Returns document-relative link cells after wrapping.
     ///
-    /// Positions use the IDs assigned by [`mira_markdown::Document::links`].
+    /// Positions use the IDs assigned by [`markdown_model::Document::links`].
     /// Widget offsets and scroll state are not included.
     pub fn links(&self) -> &[LinkPosition] {
         &self.links
@@ -243,7 +352,7 @@ impl Layout {
 }
 struct Builder<'a> {
     layout: Layout,
-    options: &'a Options,
+    options: &'a LayoutOptions,
 }
 fn run(text: impl Into<String>, style: Style) -> Run {
     Run {
@@ -264,8 +373,8 @@ fn push_run(line: &mut Vec<Run>, value: Run) {
 }
 impl Builder<'_> {
     fn push(&mut self, line: Vec<Run>) -> Result<(), LayoutError> {
-        let limit = self.options.max_lines.min(200_000);
-        if self.layout.lines.len() >= limit {
+        let limit = self.options.line_limit;
+        if self.layout.lines.len() >= limit.get() {
             return Err(LayoutError::TooManyLines { limit });
         }
         self.layout.lines.push(line);
@@ -295,7 +404,7 @@ impl Builder<'_> {
         let mut used = first.width();
         let mut skipped = false;
         for segment in runs {
-            let text = terminal_text(&segment.text);
+            let text = sanitize_terminal_text(&segment.text);
             for word in text.split_word_bounds() {
                 let word_width = word.width();
                 if !clip
@@ -352,7 +461,7 @@ impl Builder<'_> {
     fn blocks(&mut self, blocks: &[Block], prefix: &str) -> Result<(), LayoutError> {
         let theme = &self.options.theme;
         for block in blocks {
-            match &block.kind {
+            match block.kind() {
                 BlockKind::Paragraph(content) => self.text(
                     inlines(content, theme.text, theme, None),
                     prefix,
@@ -362,7 +471,7 @@ impl Builder<'_> {
                 BlockKind::Heading { id, content, .. } => {
                     self.layout.headings.push(HeadingPosition {
                         id: id.clone(),
-                        row: self.layout.lines.len(),
+                        row: DocumentRow::new(self.layout.lines.len()),
                     });
                     self.text(
                         inlines(content, theme.heading, theme, None),
@@ -372,20 +481,22 @@ impl Builder<'_> {
                     )?;
                 }
                 BlockKind::Quote(children) => self.blocks(children, &format!("{prefix}│ "))?,
-                BlockKind::List { start, items } => {
+                BlockKind::List { kind, items } => {
                     for (index, item) in items.iter().enumerate() {
-                        let marker = match item.checked {
-                            Some(true) => "[x] ".to_owned(),
-                            Some(false) => "[ ] ".to_owned(),
-                            None => start.map_or_else(
-                                || "• ".to_owned(),
-                                |n| format!("{}. ", n.saturating_add(index as u64)),
-                            ),
+                        let marker = match item.task() {
+                            TaskState::Checked => "[x] ".to_owned(),
+                            TaskState::Unchecked => "[ ] ".to_owned(),
+                            TaskState::Plain => match kind {
+                                ListKind::Unordered => "• ".to_owned(),
+                                ListKind::Ordered { start } => {
+                                    format!("{}. ", start.saturating_add(index as u64))
+                                }
+                            },
                         };
                         let first = format!("{prefix}{marker}");
                         let rest = format!("{prefix}{}", " ".repeat(marker.width()));
-                        if let Some((head, tail)) = item.blocks.split_first() {
-                            if let BlockKind::Paragraph(content) = &head.kind {
+                        if let Some((head, tail)) = item.blocks().split_first() {
+                            if let BlockKind::Paragraph(content) = head.kind() {
                                 self.text(
                                     inlines(content, theme.text, theme, None),
                                     &first,
@@ -395,16 +506,20 @@ impl Builder<'_> {
                                 self.blocks(tail, &rest)?;
                             } else {
                                 self.text(Vec::new(), &first, &rest, false)?;
-                                self.blocks(&item.blocks, &rest)?;
+                                self.blocks(item.blocks(), &rest)?;
                             }
                         } else {
                             self.text(Vec::new(), &first, &rest, false)?;
                         }
                     }
                 }
-                BlockKind::Code { language, text } => {
+                BlockKind::Code { kind, text } => {
+                    let info = kind.info().unwrap_or_default();
                     self.text(
-                        vec![run(format!("┌ {}", terminal_text(language)), theme.muted)],
+                        vec![run(
+                            format!("┌ {}", sanitize_terminal_text(info)),
+                            theme.muted,
+                        )],
                         prefix,
                         prefix,
                         false,
@@ -431,32 +546,29 @@ impl Builder<'_> {
                     prefix,
                     false,
                 )?,
-                BlockKind::Table {
-                    header,
-                    rows,
-                    alignments,
-                } => self.table(header, rows, alignments, prefix)?,
+                BlockKind::Table(table) => self.table(table, prefix)?,
             }
             self.push(Vec::new())?;
         }
         Ok(())
     }
-    fn table(
-        &mut self,
-        header: &[Vec<Inline>],
-        rows: &[Vec<Vec<Inline>>],
-        align: &[Alignment],
-        prefix: &str,
-    ) -> Result<(), LayoutError> {
+    fn table(&mut self, table: &Table, prefix: &str) -> Result<(), LayoutError> {
         let theme = &self.options.theme;
+        let header = table.header().cells();
+        let rows = table.rows();
+        let align = table.alignments();
         let mut widths: Vec<usize> = header
             .iter()
-            .map(|c| terminal_text(&plain_text(c)).width().max(1))
+            .map(|c| {
+                sanitize_terminal_text(&plain_text(c.inlines()))
+                    .width()
+                    .max(1)
+            })
             .collect();
         for row in rows {
-            for (i, cell) in row.iter().enumerate() {
+            for (i, cell) in row.cells().iter().enumerate() {
                 if let Some(w) = widths.get_mut(i) {
-                    *w = (*w).max(terminal_text(&plain_text(cell)).width());
+                    *w = (*w).max(sanitize_terminal_text(&plain_text(cell.inlines())).width());
                 }
             }
         }
@@ -471,19 +583,19 @@ impl Builder<'_> {
                 false,
             )?;
             for row in rows {
-                for (i, cell) in row.iter().enumerate() {
+                for (i, cell) in row.cells().iter().enumerate() {
                     let label = header
                         .get(i)
-                        .map_or_else(|| format!("Column {}", i + 1), |c| plain_text(c));
+                        .map_or_else(|| format!("Column {}", i + 1), |c| plain_text(c.inlines()));
                     let mut runs = vec![run(format!("{label}: "), theme.heading)];
-                    runs.extend(inlines(cell, theme.text, theme, None));
+                    runs.extend(inlines(cell.inlines(), theme.text, theme, None));
                     self.text(runs, prefix, prefix, false)?;
                 }
                 self.push(Vec::new())?;
             }
         } else {
             for (index, row) in std::iter::once(header)
-                .chain(rows.iter().map(Vec::as_slice))
+                .chain(rows.iter().map(TableRow::cells))
                 .enumerate()
             {
                 let mut runs = Vec::new();
@@ -492,7 +604,7 @@ impl Builder<'_> {
                         runs.push(run(" │ ", theme.muted));
                     }
                     let content = inlines(
-                        cell,
+                        cell.inlines(),
                         if index == 0 {
                             theme.heading
                         } else {
@@ -501,7 +613,10 @@ impl Builder<'_> {
                         theme,
                         None,
                     );
-                    let size: usize = content.iter().map(|r| terminal_text(&r.text).width()).sum();
+                    let size: usize = content
+                        .iter()
+                        .map(|run| sanitize_terminal_text(&run.text).width())
+                        .sum();
                     let pad = widths.get(i).copied().unwrap_or(size).saturating_sub(size);
                     let left = match align.get(i).unwrap_or(&Alignment::None) {
                         Alignment::Right => pad,
@@ -533,20 +648,20 @@ impl Builder<'_> {
         Ok(())
     }
 }
-fn inlines_join(cells: &[Vec<Inline>], style: Style, theme: &Theme) -> Vec<Run> {
+fn inlines_join(cells: &[TableCell], style: Style, theme: &Theme) -> Vec<Run> {
     let mut runs = Vec::new();
     for (i, cell) in cells.iter().enumerate() {
         if i > 0 {
             runs.push(run(" / ", theme.muted));
         }
-        runs.extend(inlines(cell, style, theme, None));
+        runs.extend(inlines(cell.inlines(), style, theme, None));
     }
     runs
 }
-fn inlines(content: &[Inline], style: Style, theme: &Theme, link: Option<usize>) -> Vec<Run> {
+fn inlines(content: &[Inline], style: Style, theme: &Theme, link: Option<LinkId>) -> Vec<Run> {
     let mut out = Vec::new();
     for inline in content {
-        let (text, style) = match &inline.kind {
+        let (text, style) = match inline.kind() {
             InlineKind::Text(s) => (s.clone(), style),
             InlineKind::Code(s) => (s.clone(), style.patch(theme.code)),
             InlineKind::SoftBreak => (" ".to_owned(), style),

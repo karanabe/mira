@@ -149,7 +149,13 @@ impl WatchTask {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::Root, repository::Repository};
+    use crate::{
+        files::{Root, RootRelativePath},
+        repository::Repository,
+    };
+    fn relative(value: &str) -> RootRelativePath {
+        RootRelativePath::new(value).unwrap()
+    }
     async fn wait_path(updates: &mut watch::Receiver<Update>, name: &str) {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
@@ -158,7 +164,7 @@ mod tests {
                     .borrow_and_update()
                     .changed
                     .iter()
-                    .any(|p| p == name)
+                    .any(|path| path.as_str() == name)
                 {
                     return;
                 }
@@ -180,12 +186,13 @@ mod tests {
         wait_path(&mut updates, "README.md").await;
         assert_eq!(
             shared
-                .access(|r| r.document("README.md"))
+                .access(|r| r.document(&relative("README.md")))
                 .await
                 .unwrap()
                 .unwrap()
                 .headings()[0]
-                .id,
+                .id()
+                .as_str(),
             "modified"
         );
         std::fs::write(dir.path().join("new.markdown"), "# new").unwrap();
@@ -203,12 +210,13 @@ mod tests {
         wait_path(&mut updates, "README.md").await;
         assert_eq!(
             shared
-                .access(|r| r.document("README.md"))
+                .access(|r| r.document(&relative("README.md")))
                 .await
                 .unwrap()
                 .unwrap()
                 .headings()[0]
-                .id,
+                .id()
+                .as_str(),
             "save-29"
         );
         std::fs::write(dir.path().join("picture.png"), b"\x89PNG\r\n\x1a\none").unwrap();

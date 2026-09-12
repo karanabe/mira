@@ -1,15 +1,15 @@
 //! Reproducible, backend-free measurement; not a statistically rigorous benchmark.
-use mira_ratatui::{Markdown, ViewState};
+use markdown_ratatui::{MarkdownView, ViewState};
 use ratatui::{buffer::Buffer, layout::Rect, widgets::StatefulWidget};
 use std::time::Instant;
-fn main() -> Result<(), mira_ratatui::LayoutError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = (0..3000)
         .map(|i| {
             format!("## Section {i}\n\n日本語 é 👩‍💻 with [a link](next.md) and **styled text**.\n\n")
         })
         .collect::<String>();
     let started = Instant::now();
-    let mut markdown = Markdown::new(&source)?;
+    let mut markdown = MarkdownView::new(&source)?;
     let parse = started.elapsed();
     let started = Instant::now();
     let layout = markdown.prepare(100)?;
@@ -27,14 +27,9 @@ fn main() -> Result<(), mira_ratatui::LayoutError> {
             positions,
             "scroll must reuse the layout"
         );
-        layout.widget().render(
-            area,
-            &mut buffer,
-            &mut ViewState {
-                scroll: i * 3,
-                selected_link: None,
-            },
-        );
+        let mut state = ViewState::default();
+        state.scroll_to(markdown_ratatui::DocumentRow::new(i * 3));
+        layout.widget().render(area, &mut buffer, &mut state);
         std::hint::black_box(&buffer);
     }
     println!(

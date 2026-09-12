@@ -1,59 +1,56 @@
-# mira-ratatui
+# markdown-ratatui
 
-`mira-ratatui` renders Markdown in any caller-owned ratatui area. It accepts an
-in-memory string or a parsed `mira-markdown` document, performs Unicode display-
-width-aware layout, exposes heading and link positions, and provides a
-`StatefulWidget` with caller-owned scroll and selection state.
+`markdown-ratatui` renders Markdown inside any caller-owned ratatui area. It
+accepts source text or a shared parsed `markdown-model` document, performs
+Unicode display-width-aware layout, exposes typed heading and link positions,
+and provides a `StatefulWidget` with caller-owned scroll and selection state.
 
-The crate is deliberately a widget library rather than a terminal application.
-It does not initialize a terminal, enable raw mode, enter an alternate screen,
-read input, choose keys, open links, access files or networks, change the current
-directory, start Tokio, or terminate a process.
+The crate is a widget library, not a terminal application. It does not enable
+raw mode, enter an alternate screen, read input, choose keys, open links,
+access files or networks, start an async runtime, or terminate a process.
 
 ## Status and installation
 
-The API is currently version 0.1 and follows Cargo SemVer conventions. Types
-from `mira-markdown` and `ratatui-core` appear in the public API and are part of
-the compatibility contract.
+The API is version 0.1 and follows Cargo SemVer conventions. Types re-exported
+from `markdown-model` and types from `ratatui-core` are intentional parts of
+the public contract.
 
-Within this repository, depend on the workspace package:
-
-```toml
-[dependencies]
-mira-ratatui = { path = "crates/mira-ratatui" }
-```
-
-After a crates.io release, the equivalent version dependency is:
+Within this repository:
 
 ```toml
 [dependencies]
-mira-ratatui = "0.1"
+markdown-ratatui = { path = "crates/mira-ratatui" }
 ```
 
-No crates.io release is implied by this documentation. A Git consumer should
-pin a commit or tag rather than tracking a moving branch.
+After a crates.io release:
 
-The minimum supported Rust version is 1.98. The crate has no Cargo features.
-Its normal dependency graph uses `ratatui-core`, not a terminal backend or the
-full `ratatui` application crate. The repository's examples use full ratatui as
-a development dependency so they can demonstrate a complete host application.
+```toml
+[dependencies]
+markdown-ratatui = "0.1"
+```
+
+No crates.io release is implied by this documentation. The package name was
+unclaimed when checked on 2026-09-12, but publication still requires a fresh
+registry check. The minimum supported Rust version is 1.88. The crate has no
+Cargo features. Its normal dependency graph uses `ratatui-core`, not a terminal
+backend or the complete `ratatui` application crate.
 
 ## Render Markdown from memory
 
-[`Markdown`] combines one owned document with one bounded layout cache.
-[`Markdown::new`] parses source text once; [`Markdown::prepare`] lays it out for
-the requested width and reuses that layout until the document, width, or options
-change.
+[`MarkdownView`] combines one shared document with one bounded layout cache.
+[`MarkdownView::new`] parses source text once; [`MarkdownView::prepare`] lays
+it out for a terminal width and reuses the result until the document, width, or
+options change.
 
 ```rust
-use mira_ratatui::{Markdown, ViewState};
+use markdown_ratatui::{MarkdownView, ViewState};
 use ratatui_core::{
     buffer::Buffer,
     layout::Rect,
     widgets::StatefulWidget,
 };
 
-let mut markdown = Markdown::new("# Hello\n\n[Next](next.md)")?;
+let mut markdown = MarkdownView::new("# Hello\n\n[Next](next.md)")?;
 let area = Rect::new(2, 1, 30, 8);
 let mut buffer = Buffer::empty(Rect::new(0, 0, 40, 10));
 let mut state = ViewState::default();
@@ -62,188 +59,181 @@ let layout = markdown.prepare(area.width)?;
 layout.widget().render(area, &mut buffer, &mut state);
 
 assert_eq!(layout.width(), 30);
-assert_eq!(layout.headings()[0].id, "hello");
-# Ok::<(), mira_ratatui::LayoutError>(())
+assert_eq!(layout.headings()[0].heading_id().as_str(), "hello");
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Preparation and rendering are synchronous and perform no I/O. `width == 0`
-produces an empty layout. At extremely narrow widths, a grapheme that cannot fit
-is represented by `�` rather than split across terminal cells.
+Parsing and preparation are separate error boundaries:
+[`MarkdownView::new`] returns [`ParseError`], while preparation returns
+[`LayoutError`]. Both operations are synchronous and perform no I/O.
+
+## Render an LSP hover or tooltip
+
+Short-lived Markdown supplied by a language server needs no repository or Mira
+application state. A host such as ChronoGit can retain one view and one state
+inside its hover overlay:
+
+```rust
+use markdown_ratatui::{MarkdownView, ViewState};
+use ratatui_core::{
+    buffer::Buffer,
+    layout::Rect,
+    widgets::StatefulWidget,
+};
+
+let hover_markdown = "`Action` runs the selected **operation**.";
+let mut hover = MarkdownView::new(hover_markdown)?;
+let mut hover_state = ViewState::default();
+let popup = Rect::new(4, 2, 48, 10);
+let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 16));
+
+hover
+    .prepare(popup.width)?
+    .widget()
+    .render(popup, &mut buffer, &mut hover_state);
+
+hover_state.scroll_forward(1); // The host owns the key binding.
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Replacing hover content with [`MarkdownView::set_document`] invalidates only
+the cached layout. Resetting or retaining [`ViewState`] is an application
+decision.
 
 ## Reuse a parsed document
 
-Use [`Markdown::from_document`] when another component owns parsing or when Web
-and terminal renderers share the same document:
+`markdown-ratatui` re-exports [`Document`] and the navigation identity types,
+so a consumer needs only one direct dependency for ordinary embedding:
 
 ```rust
 use std::sync::Arc;
-use mira_markdown::Document;
-use mira_ratatui::Markdown;
+use markdown_ratatui::{Document, MarkdownView};
 
 let document = Arc::new(Document::parse("# Shared\n\nA cached document.")?);
-let mut first_view = Markdown::from_document(document.clone());
-let mut second_view = Markdown::from_document(document);
+let mut first = MarkdownView::from_document(document.clone());
+let mut second = MarkdownView::from_document(document);
 
-assert_eq!(first_view.prepare(40)?.headings()[0].id, "shared");
-assert_eq!(second_view.prepare(80)?.headings()[0].id, "shared");
-# Ok::<(), mira_ratatui::LayoutError>(())
+assert_eq!(first.prepare(40)?.headings()[0].heading_id().as_str(), "shared");
+assert_eq!(second.prepare(80)?.headings()[0].heading_id().as_str(), "shared");
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-[`Markdown::document`] returns the exact `Arc<Document>` held by the renderer.
-[`Markdown::set_document`] replaces it and invalidates the cached layout. This
-crate does not retain the original Markdown source and never reparses a supplied
-document.
+[`MarkdownView::document`] borrows the document. Use
+[`MarkdownView::shared_document`] only when the caller needs the exact `Arc`.
+Supplying an already parsed document never reparses it.
 
-## Own scrolling, selection, and keys
+## Caller-owned navigation state
 
-[`ViewState`] belongs to the host application. `scroll` is the zero-based
-document row shown at the top of the widget. `selected_link` is an optional ID
-from `Markdown::document().links()`; it controls styling only.
+[`ViewState`] keeps its fields private and exposes intention-revealing methods.
+The host decides which keys scroll, select links, and activate destinations:
 
 ```rust
-use mira_ratatui::{Markdown, ViewState};
+use markdown_ratatui::{MarkdownView, ViewState};
 
-let mut markdown = Markdown::new("[one](one.md) and [two](two.md)")?;
+let mut markdown = MarkdownView::new("[one](one.md) and [two](two.md)")?;
 let mut state = ViewState::default();
+let first_link = markdown.document().links()[0].id();
 
-// The host decides that Down means one row and Tab means the next link.
-state.scroll = state.scroll.saturating_add(1);
-state.selected_link = Some(0);
+state.scroll_forward(1);
+state.select_link(Some(first_link));
 
 let layout = markdown.prepare(20)?;
-if let Some(position) = layout.links().iter().find(|position| position.id == 0) {
-    state.reveal(position.row, 8);
+if let Some(position) = layout
+    .links()
+    .iter()
+    .find(|position| position.link_id() == first_link)
+{
+    state.reveal(position.row(), 8);
 }
 state.clamp(layout, 8);
 
-// Following or opening the destination remains an explicit host action.
-assert_eq!(markdown.document().links()[0].destination, "one.md");
-# Ok::<(), mira_ratatui::LayoutError>(())
+assert_eq!(markdown.document().link(first_link)
+    .expect("the ID came from this document")
+    .destination().as_str(), "one.md");
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-[`ViewState::reveal`] moves the viewport only when a row is outside it.
-[`ViewState::clamp`] restricts a retained scroll position after a document or
-height change. Both accept the content area's height; borders and surrounding
-panels remain the host's responsibility.
+Selection changes style only. The widget never emits OSC 8 links or opens a
+browser. Destination classification, filesystem containment, and explicit user
+intent belong to the host application.
 
-The widget never emits OSC 8 links or opens a browser. Validate destinations
-and require an explicit user action before following them. `mira-markdown`
-provides a conservative `classify_target` helper, but filesystem containment
-still belongs to the application that owns the files.
+## Width, positions, and policy
 
-## Width, rendering areas, and positions
+Call [`MarkdownView::prepare`] with the width of the exact area passed to the
+widget. The widget clips if rendered into a narrower area; it does not rewrap.
+Width zero produces an empty layout. A grapheme that cannot fit is replaced by
+`�` rather than split across terminal cells.
 
-Call [`Markdown::prepare`] with the width of the exact area passed to
-[`MarkdownWidget::render`]. Preparing with a different width is supported, but
-the widget clips prepared rows to the render area and does not wrap them again.
-On resize, prepare the new width before rendering.
+[`Layout::links`] uses [`LinkPosition`] values containing a typed [`LinkId`],
+[`DocumentRow`], and [`CellRange`]. Wrapping or an inline style boundary can
+produce several positions for one link. [`Layout::headings`] uses the same
+[`HeadingId`] generated by `markdown-model`, allowing HTML and terminal views
+to share anchor identities.
 
-[`Layout::links`] contains one [`LinkPosition`] for each styled run belonging to
-a link. Wrapping produces multiple entries, and an emphasis or other style
-boundary can produce adjacent entries on the same row. `row` is zero-based in
-the complete prepared document; `columns` is a half-open terminal-cell range
-relative to the beginning of that row. Widget area offsets and `ViewState::scroll`
-are deliberately not baked into positions.
-
-[`Layout::headings`] contains each shared heading ID and its zero-based document
-row. IDs come from `mira-markdown`, so HTML and terminal consumers can use one
-navigation identity.
-
-[`Layout::plain_lines`] allocates plain `String` values for export, diagnostics,
-and tests. Normal rendering should use [`Layout::widget`] to preserve styles and
-avoid that allocation.
-
-## Styling and layout policy
-
-[`Options`] contains:
-
-- a [`Theme`] of ratatui-core styles for text, headings, links, code, structural
-  prefixes, and selected links;
-- [`CodePolicy::Wrap`] or [`CodePolicy::Clip`] for long code lines;
-- [`TablePolicy::Auto`] or [`TablePolicy::Stacked`]; and
-- a maximum prepared-line budget.
-
-`TablePolicy::Auto` renders aligned columns when the measured table fits and
-falls back to labeled stacked cells in narrow areas. Text wrapping measures
-Unicode grapheme display width, covering full-width text, combining sequences,
-and emoji without using UTF-8 byte length as a terminal width.
+[`LayoutOptions`] contains a [`Theme`], [`CodePolicy`], [`TablePolicy`], and a
+validated [`LineLimit`]. `LineLimit::new(0)` intentionally rejects non-empty
+layouts; values above [`LineLimit::MAX`] are rejected during construction.
 
 ```rust
-use mira_ratatui::{CodePolicy, Markdown, Options, TablePolicy, Theme};
+use markdown_ratatui::{
+    CodePolicy, LayoutOptions, LineLimit, MarkdownView, TablePolicy, Theme,
+};
 use ratatui_core::style::{Color, Style};
 
-let mut markdown = Markdown::new("```text\na very long line\n```")?;
-markdown.set_options(Options {
+let mut markdown = MarkdownView::new("```text\na very long line\n```")?;
+markdown.set_options(LayoutOptions {
     theme: Theme {
         heading: Style::default().fg(Color::Magenta),
         ..Theme::default()
     },
     code: CodePolicy::Clip,
     tables: TablePolicy::Stacked,
-    max_lines: 10_000,
+    line_limit: LineLimit::new(10_000)?,
 });
 assert_eq!(markdown.prepare(20)?.width(), 20);
-# Ok::<(), mira_ratatui::LayoutError>(())
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Changing options through [`Markdown::set_options`] invalidates the cache only
-when the new value differs. The cache retains exactly one width/options result;
-scrolling and link selection do not trigger parsing or layout.
-
-## Limits and errors
-
-[`Markdown::new`] can return [`LayoutError::Parse`] when the source exceeds
-`mira-markdown`'s parser limits. Layout can return
-[`LayoutError::TooManyLines`] before retaining more than `Options::max_lines`
-rows. That option is itself capped at 200,000 rows; its default is 100,000.
-`LayoutError::source` preserves the underlying parse error.
-
-No public operation panics for an empty document, zero width, zero height, an
-extremely narrow table, a long URL, or a grapheme wider than the content area.
-As with any public `Vec`-backed model, allocation failure remains process-level.
+[`sanitize_terminal_text`] removes control characters, preserves line feeds,
+and expands tabs. Layout applies it automatically to model text; hosts can use
+it for untrusted titles and status strings rendered outside the widget.
 
 ## Complete example
 
-The repository includes
-[`examples/embedded.rs`](https://github.com/karanabe/mira/blob/main/crates/mira-ratatui/examples/embedded.rs),
-a small host that owns its terminal, panels, event loop, key bindings, layout,
-and `ViewState`. It needs no file or repository and can render through a Buffer:
+The repository includes a complete host that owns its terminal, panels, event
+loop, keys, layout, and state:
 
 ```console
-cargo run -p mira-ratatui --example embedded -- --buffer
+cargo run -p markdown-ratatui --example embedded -- --buffer
 ```
 
-The interactive form is `cargo run -p mira-ratatui --example embedded`.
+The interactive form is `cargo run -p markdown-ratatui --example embedded`.
 
 ## License
 
 Licensed under the [MIT license](https://github.com/karanabe/mira/blob/main/LICENSE).
 
-[`CodePolicy`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.CodePolicy.html
-[`CodePolicy::Clip`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.CodePolicy.html#variant.Clip
-[`CodePolicy::Wrap`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.CodePolicy.html#variant.Wrap
-[`HeadingPosition`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.HeadingPosition.html
-[`Layout::headings`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Layout.html#method.headings
-[`Layout::links`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Layout.html#method.links
-[`Layout::plain_lines`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Layout.html#method.plain_lines
-[`Layout::widget`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Layout.html#method.widget
-[`LayoutError`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.LayoutError.html
-[`LayoutError::Parse`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.LayoutError.html#variant.Parse
-[`LayoutError::TooManyLines`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.LayoutError.html#variant.TooManyLines
-[`LinkPosition`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.LinkPosition.html
-[`Markdown`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html
-[`Markdown::document`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html#method.document
-[`Markdown::from_document`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html#method.from_document
-[`Markdown::new`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html#method.new
-[`Markdown::prepare`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html#method.prepare
-[`Markdown::set_document`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html#method.set_document
-[`Markdown::set_options`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Markdown.html#method.set_options
-[`MarkdownWidget::render`]: https://docs.rs/ratatui-core/0.1.2/ratatui_core/widgets/trait.StatefulWidget.html#tymethod.render
-[`Options`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Options.html
-[`TablePolicy`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.TablePolicy.html
-[`TablePolicy::Auto`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.TablePolicy.html#variant.Auto
-[`TablePolicy::Stacked`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/enum.TablePolicy.html#variant.Stacked
-[`Theme`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.Theme.html
-[`ViewState`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.ViewState.html
-[`ViewState::clamp`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.ViewState.html#method.clamp
-[`ViewState::reveal`]: https://docs.rs/mira-ratatui/latest/mira_ratatui/struct.ViewState.html#method.reveal
+[`CellRange`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.CellRange.html
+[`CodePolicy`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/enum.CodePolicy.html
+[`Document`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.Document.html
+[`DocumentRow`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.DocumentRow.html
+[`HeadingId`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.HeadingId.html
+[`Layout::headings`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.Layout.html#method.headings
+[`Layout::links`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.Layout.html#method.links
+[`LayoutError`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/enum.LayoutError.html
+[`LayoutOptions`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.LayoutOptions.html
+[`LineLimit`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.LineLimit.html
+[`LineLimit::MAX`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.LineLimit.html#associatedconstant.MAX
+[`LinkId`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.LinkId.html
+[`LinkPosition`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.LinkPosition.html
+[`MarkdownView`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.MarkdownView.html
+[`MarkdownView::document`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.MarkdownView.html#method.document
+[`MarkdownView::new`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.MarkdownView.html#method.new
+[`MarkdownView::prepare`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.MarkdownView.html#method.prepare
+[`MarkdownView::set_document`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.MarkdownView.html#method.set_document
+[`MarkdownView::shared_document`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.MarkdownView.html#method.shared_document
+[`ParseError`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/enum.ParseError.html
+[`TablePolicy`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/enum.TablePolicy.html
+[`Theme`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.Theme.html
+[`ViewState`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.ViewState.html
+[`sanitize_terminal_text`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/fn.sanitize_terminal_text.html

@@ -15,7 +15,7 @@ use std::{fmt, io};
 pub(crate) enum AppError {
     Io(io::Error),
     File(files::FileError),
-    Layout(mira_ratatui::LayoutError),
+    Layout(markdown_ratatui::LayoutError),
     Task(tokio::task::JoinError),
     StatePoisoned,
     NonInteractive,
@@ -58,8 +58,8 @@ impl From<files::FileError> for AppError {
         Self::File(e)
     }
 }
-impl From<mira_ratatui::LayoutError> for AppError {
-    fn from(e: mira_ratatui::LayoutError) -> Self {
+impl From<markdown_ratatui::LayoutError> for AppError {
+    fn from(e: markdown_ratatui::LayoutError) -> Self {
         Self::Layout(e)
     }
 }
@@ -69,7 +69,10 @@ async fn main() -> std::process::ExitCode {
     match run(Args::parse()).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("mira: {}", mira_markdown::terminal_text(&error.to_string()));
+            eprintln!(
+                "mira: {}",
+                markdown_ratatui::sanitize_terminal_text(&error.to_string())
+            );
             std::process::ExitCode::FAILURE
         }
     }
@@ -83,12 +86,8 @@ async fn run(args: Args) -> Result<(), AppError> {
         .await
         .map_err(AppError::Task)??;
     let shared = Shared::new(repo);
-    let watcher = watch::WatchTask::start(
-        shared.clone(),
-        args.watch,
-        std::time::Duration::from_millis(args.poll_interval),
-    )
-    .await?;
+    let watcher =
+        watch::WatchTask::start(shared.clone(), args.watch, args.poll_interval.duration()).await?;
     let result = match args.ui {
         Ui::Web => web::run(shared, watcher.updates.clone(), &args).await,
         Ui::Tui => tui::run(shared, watcher.updates.clone(), !args.no_notifications).await,

@@ -1,18 +1,18 @@
 [package]
-name = "mira-ratatui"
+name = "markdown-ratatui"
 description = "Backend-independent, width-aware Markdown widgets for ratatui"
-documentation = "https://docs.rs/mira-ratatui"
+documentation = "https://docs.rs/markdown-ratatui"
 homepage = "https://github.com/karanabe/mira"
 readme = "README.md"
 keywords = ["markdown", "ratatui", "tui", "widget", "terminal"]
 categories = ["command-line-interface", "text-processing"]
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 [dependencies]
-mira-markdown.workspace = true
+markdown-model.workspace = true
 ratatui-core.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true

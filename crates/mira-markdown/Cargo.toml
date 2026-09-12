@@ -1,19 +1,18 @@
 [package]
-name = "mira-markdown"
-description = "Owned Markdown documents and shared navigation metadata for Mira"
-documentation = "https://docs.rs/mira-markdown"
+name = "markdown-model"
+description = "Owned, renderer-independent Markdown documents and navigation metadata"
+documentation = "https://docs.rs/markdown-model"
 homepage = "https://github.com/karanabe/mira"
 readme = "README.md"
 keywords = ["markdown", "commonmark", "parser", "document-model"]
 categories = ["text-processing", "parser-implementations"]
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 [dependencies]
 pulldown-cmark = { version = "0.13.4", default-features = false }
-percent-encoding = "2.3"
 [lints]
 workspace = true
 

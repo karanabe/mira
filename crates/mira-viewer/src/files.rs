@@ -1,5 +1,5 @@
 use cap_std::fs::Dir;
-use mira_markdown::{TargetKind, classify_target};
+use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fmt,
@@ -22,6 +22,98 @@ const EXCLUDED: &[&str] = &[
     "venv",
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetKind {
+    Local,
+    External,
+    Blocked,
+}
+
+fn classify_target(target: &str) -> TargetKind {
+    let Ok(decoded) = percent_encoding::percent_decode_str(target).decode_utf8() else {
+        return TargetKind::Blocked;
+    };
+    if decoded
+        .chars()
+        .any(|character| character.is_control() || character == '\\')
+        || decoded.starts_with('/')
+        || decoded.trim() != decoded
+    {
+        return TargetKind::Blocked;
+    }
+    let prefix = decoded.split(['/', '#', '?']).next().unwrap_or_default();
+    if let Some((scheme, _)) = prefix.split_once(':') {
+        if !target.starts_with(&format!("{scheme}:")) {
+            return TargetKind::Blocked;
+        }
+        if ["http", "https", "mailto"]
+            .iter()
+            .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+        {
+            TargetKind::External
+        } else {
+            TargetKind::Blocked
+        }
+    } else {
+        TargetKind::Local
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub(crate) struct RootRelativePath(String);
+impl RootRelativePath {
+    pub(crate) fn new(value: impl Into<String>) -> Result<Self, FileError> {
+        let value = value.into();
+        let path = Path::new(&value);
+        if value.is_empty()
+            || value.contains('\\')
+            || value.chars().any(char::is_control)
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(FileError::Forbidden(value));
+        }
+        Ok(Self(value))
+    }
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub(crate) fn as_path(&self) -> &Path {
+        Path::new(&self.0)
+    }
+    pub(crate) fn is_markdown(&self) -> bool {
+        is_markdown(self.as_str())
+    }
+}
+impl fmt::Display for RootRelativePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Anchor(String);
+impl Anchor {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExternalUrl(String);
+impl ExternalUrl {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl fmt::Display for ExternalUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum FileError {
     Io { path: PathBuf, source: io::Error },
@@ -30,7 +122,7 @@ pub(crate) enum FileError {
     TooLarge { path: String, limit: usize },
     TooManyFiles,
     Utf8(std::string::FromUtf8Error),
-    Parse(mira_markdown::ParseError),
+    Parse(markdown_model::ParseError),
     InvalidImage,
 }
 impl fmt::Display for FileError {
@@ -63,8 +155,8 @@ impl std::error::Error for FileError {
         }
     }
 }
-impl From<mira_markdown::ParseError> for FileError {
-    fn from(e: mira_markdown::ParseError) -> Self {
+impl From<markdown_model::ParseError> for FileError {
+    fn from(e: markdown_model::ParseError) -> Self {
         Self::Parse(e)
     }
 }
@@ -100,7 +192,7 @@ impl Root {
     pub fn path(&self) -> &Path {
         &self.path
     }
-    pub fn scan(&self) -> Result<BTreeMap<String, Stamp>, FileError> {
+    pub fn scan(&self) -> Result<BTreeMap<RootRelativePath, Stamp>, FileError> {
         let mut builder = ignore::WalkBuilder::new(&self.path);
         builder
             .hidden(false)
@@ -128,12 +220,10 @@ impl Root {
                 continue;
             };
             let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
-            if !is_markdown(&relative) && image_type(&relative).is_none() {
+            if !is_markdown(&relative) && ImageFormat::from_path(&relative).is_none() {
                 continue;
             }
-            if relative.chars().any(char::is_control) || relative.contains('\\') {
-                continue;
-            }
+            let relative = RootRelativePath::new(relative)?;
             let metadata = entry.metadata().map_err(FileError::Walk)?;
             files.insert(
                 relative,
@@ -148,17 +238,8 @@ impl Root {
         }
         Ok(files)
     }
-    pub fn read(&self, relative: &str) -> Result<Vec<u8>, FileError> {
-        let relative_path = Path::new(relative);
-        if relative.is_empty()
-            || relative.contains('\\')
-            || relative.chars().any(char::is_control)
-            || relative_path
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_)))
-        {
-            return Err(FileError::Forbidden(relative.to_owned()));
-        }
+    pub fn read(&self, relative: &RootRelativePath) -> Result<Vec<u8>, FileError> {
+        let relative_path = relative.as_path();
         // Reject symlinks, including intermediate components. The capability Dir
         // also enforces containment during open, closing the canonicalize/open race.
         let mut path = PathBuf::new();
@@ -172,15 +253,15 @@ impl Root {
                     source,
                 })?;
             if metadata.is_symlink() {
-                return Err(FileError::Forbidden(relative.to_owned()));
+                return Err(FileError::Forbidden(relative.to_string()));
             }
         }
-        let limit = if is_markdown(relative) {
+        let limit = if relative.is_markdown() {
             MAX_DOCUMENT_BYTES
-        } else if image_type(relative).is_some() {
+        } else if ImageFormat::from_path(relative.as_str()).is_some() {
             MAX_IMAGE_BYTES
         } else {
-            return Err(FileError::Forbidden(relative.to_owned()));
+            return Err(FileError::Forbidden(relative.to_string()));
         };
         let file = self
             .dir
@@ -194,11 +275,11 @@ impl Root {
             source,
         })?;
         if !metadata.is_file() {
-            return Err(FileError::Forbidden(relative.to_owned()));
+            return Err(FileError::Forbidden(relative.to_string()));
         }
         if metadata.len() > limit as u64 {
             return Err(FileError::TooLarge {
-                path: relative.to_owned(),
+                path: relative.to_string(),
                 limit,
             });
         }
@@ -211,7 +292,7 @@ impl Root {
             })?;
         if bytes.len() > limit {
             return Err(FileError::TooLarge {
-                path: relative.to_owned(),
+                path: relative.to_string(),
                 limit,
             });
         }
@@ -224,33 +305,53 @@ pub(crate) fn is_markdown(path: &str) -> bool {
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("md") || s.eq_ignore_ascii_case("markdown"))
 }
-pub(crate) fn image_type(path: &str) -> Option<&'static str> {
-    match Path::new(path)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "avif" => Some("image/avif"),
-        _ => None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Avif,
+}
+impl ImageFormat {
+    pub(crate) fn from_path(path: &str) -> Option<Self> {
+        match Path::new(path)
+            .extension()?
+            .to_str()?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "gif" => Some(Self::Gif),
+            "webp" => Some(Self::Webp),
+            "avif" => Some(Self::Avif),
+            _ => None,
+        }
+    }
+    pub(crate) const fn media_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+            Self::Avif => "image/avif",
+        }
+    }
+    fn matches_signature(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
+            Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+            Self::Webp => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+            Self::Avif => bytes.get(4..12) == Some(b"ftypavif"),
+        }
     }
 }
-pub(crate) fn validate_image(path: &str, bytes: &[u8]) -> Result<&'static str, FileError> {
-    let mime = image_type(path).ok_or(FileError::InvalidImage)?;
-    let valid = match mime {
-        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
-        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
-        "image/avif" => bytes.get(4..12) == Some(b"ftypavif"),
-        _ => false,
-    };
-    if valid {
-        Ok(mime)
+pub(crate) fn validate_image(path: &str, bytes: &[u8]) -> Result<ImageFormat, FileError> {
+    let format = ImageFormat::from_path(path).ok_or(FileError::InvalidImage)?;
+    if format.matches_signature(bytes) {
+        Ok(format)
     } else {
         Err(FileError::InvalidImage)
     }
@@ -258,16 +359,18 @@ pub(crate) fn validate_image(path: &str, bytes: &[u8]) -> Result<&'static str, F
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Destination {
     Local {
-        path: String,
-        anchor: Option<String>,
+        path: RootRelativePath,
+        anchor: Option<Anchor>,
     },
-    External(String),
+    External(ExternalUrl),
 }
 /// Interpret a Markdown destination exactly once, relative to the current document.
-pub(crate) fn resolve(current: &str, target: &str) -> Result<Destination, FileError> {
+pub(crate) fn resolve(current: &RootRelativePath, target: &str) -> Result<Destination, FileError> {
     match classify_target(target) {
         TargetKind::Blocked => return Err(FileError::Forbidden(target.to_owned())),
-        TargetKind::External => return Ok(Destination::External(target.to_owned())),
+        TargetKind::External => {
+            return Ok(Destination::External(ExternalUrl(target.to_owned())));
+        }
         TargetKind::Local => {}
     }
     let (path, fragment) = target
@@ -277,14 +380,15 @@ pub(crate) fn resolve(current: &str, target: &str) -> Result<Destination, FileEr
     if path.contains('?') || path.contains('#') {
         return Err(FileError::Forbidden(target.to_owned()));
     }
-    let anchor = fragment.map(decode).transpose()?;
+    let anchor = fragment.map(decode).transpose()?.map(Anchor);
     if path.is_empty() {
         return Ok(Destination::Local {
-            path: current.to_owned(),
+            path: current.clone(),
             anchor,
         });
     }
     let mut parts: Vec<&str> = current
+        .as_str()
         .rsplit_once('/')
         .map_or(Vec::new(), |(dir, _)| dir.split('/').collect());
     for part in path.split('/') {
@@ -299,7 +403,7 @@ pub(crate) fn resolve(current: &str, target: &str) -> Result<Destination, FileEr
         }
     }
     Ok(Destination::Local {
-        path: parts.join("/"),
+        path: RootRelativePath::new(parts.join("/"))?,
         anchor,
     })
 }
@@ -319,6 +423,9 @@ pub(crate) fn encode(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn relative(value: &str) -> RootRelativePath {
+        RootRelativePath::new(value).unwrap()
+    }
     #[test]
     fn discovery_ignore_and_containment_are_separate() {
         let dir = tempfile::tempdir().unwrap();
@@ -330,7 +437,11 @@ mod tests {
         std::fs::write(dir.path().join("target/hidden.md"), "build").unwrap();
         let root = Root::new(dir.path(), false).unwrap();
         assert_eq!(
-            root.scan().unwrap().keys().cloned().collect::<Vec<_>>(),
+            root.scan()
+                .unwrap()
+                .keys()
+                .map(RootRelativePath::as_str)
+                .collect::<Vec<_>>(),
             ["README.md"]
         );
         let inclusive = Root::new(dir.path(), true).unwrap();
@@ -339,7 +450,7 @@ mod tests {
                 .scan()
                 .unwrap()
                 .keys()
-                .cloned()
+                .map(RootRelativePath::as_str)
                 .collect::<Vec<_>>(),
             ["README.md", "ignored.md", "private.md"]
         );
@@ -351,7 +462,7 @@ mod tests {
             "a\\b.md",
             "README.md\0",
         ] {
-            assert!(root.read(path).is_err(), "{path}");
+            assert!(RootRelativePath::new(path).is_err(), "{path}");
         }
     }
     #[cfg(unix)]
@@ -370,30 +481,30 @@ mod tests {
         std::fs::write(root.path().join("safe.md"), "safe").unwrap();
         let scope = Root::new(root.path(), true).unwrap();
         assert_eq!(scope.scan().unwrap().len(), 1);
-        assert!(scope.read("linked.md").is_err());
-        assert!(scope.read("dir/secret.md").is_err());
+        assert!(scope.read(&relative("linked.md")).is_err());
+        assert!(scope.read(&relative("dir/secret.md")).is_err());
         std::fs::remove_file(root.path().join("safe.md")).unwrap();
         symlink(
             outside.path().join("secret.md"),
             root.path().join("safe.md"),
         )
         .unwrap();
-        assert!(scope.read("safe.md").is_err());
+        assert!(scope.read(&relative("safe.md")).is_err());
     }
     #[test]
     fn links_are_relative_and_decoded_once() {
         assert_eq!(
-            resolve("docs/sub/page.md", "../other.markdown#日本語").unwrap(),
+            resolve(&relative("docs/sub/page.md"), "../other.markdown#日本語").unwrap(),
             Destination::Local {
-                path: "docs/other.markdown".into(),
-                anchor: Some("日本語".into())
+                path: relative("docs/other.markdown"),
+                anchor: Some(Anchor("日本語".into()))
             }
         );
         assert_eq!(
-            resolve("docs/page.md", "#part%20two").unwrap(),
+            resolve(&relative("docs/page.md"), "#part%20two").unwrap(),
             Destination::Local {
-                path: "docs/page.md".into(),
-                anchor: Some("part two".into())
+                path: relative("docs/page.md"),
+                anchor: Some(Anchor("part two".into()))
             }
         );
         for target in [
@@ -404,13 +515,45 @@ mod tests {
             "file:///etc/passwd",
             "//example.com/a",
         ] {
-            assert!(resolve("docs/page.md", target).is_err(), "{target}");
+            assert!(
+                resolve(&relative("docs/page.md"), target).is_err(),
+                "{target}"
+            );
         }
-        let Destination::Local { path, .. } = resolve("page.md", "%252e%252e/out.md").unwrap()
+        let Destination::Local { path, .. } =
+            resolve(&relative("page.md"), "%252e%252e/out.md").unwrap()
         else {
             panic!()
         };
-        assert_eq!(path, "%2e%2e/out.md"); // A literal name, never a second decode.
+        assert_eq!(path.as_str(), "%2e%2e/out.md"); // A literal name, never a second decode.
+    }
+    #[test]
+    fn navigation_policy_rejects_ambiguous_and_unsafe_targets() {
+        for target in [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "data:text/html,a",
+            "file:///etc/passwd",
+            "//evil.test",
+            "/etc/passwd",
+            "http:\\evil",
+            "\x1b]8;;http://evil",
+            "java%73cript:alert(1)",
+            "%68ttps://evil.test",
+            "a%00.md",
+        ] {
+            assert_eq!(classify_target(target), TargetKind::Blocked, "{target}");
+        }
+        for target in [
+            "https://example.com",
+            "HTTP://example.com",
+            "mailto:a@example.com",
+        ] {
+            assert_eq!(classify_target(target), TargetKind::External);
+        }
+        for target in ["#日本語", "../guide.md#top", "file%20name.md"] {
+            assert_eq!(classify_target(target), TargetKind::Local);
+        }
     }
     #[test]
     fn oversized_files_and_fake_images_are_explained() {
@@ -421,14 +564,16 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            Root::new(dir.path(), false).unwrap().read("big.md"),
+            Root::new(dir.path(), false)
+                .unwrap()
+                .read(&relative("big.md")),
             Err(FileError::TooLarge { .. })
         ));
         assert!(validate_image("x.png", b"<svg onload=alert(1)>").is_err());
         assert_eq!(
             validate_image("x.png", b"\x89PNG\r\n\x1a\n").unwrap(),
-            "image/png"
+            ImageFormat::Png
         );
-        assert!(image_type("x.svg").is_none());
+        assert!(ImageFormat::from_path("x.svg").is_none());
     }
 }

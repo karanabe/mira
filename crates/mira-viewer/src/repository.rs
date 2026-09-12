@@ -1,23 +1,49 @@
-use crate::files::{FileError, Root, Stamp, is_markdown};
-use mira_markdown::Document;
+use crate::files::{FileError, Root, RootRelativePath, Stamp};
+use markdown_model::Document;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
+    fmt,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub(crate) struct Revision(u64);
+impl Revision {
+    #[cfg(test)]
+    pub(crate) const fn new(value: u64) -> Self {
+        Self(value)
+    }
+    #[cfg(test)]
+    pub(crate) const fn get(self) -> u64 {
+        self.0
+    }
+    fn advance(&mut self) {
+        self.0 = self
+            .0
+            .checked_add(1)
+            .expect("a process cannot produce u64::MAX repository updates");
+    }
+}
+impl fmt::Display for Revision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Update {
-    pub revision: u64,
-    pub changed: Vec<String>,
+    pub revision: Revision,
+    pub changed: Vec<RootRelativePath>,
     pub issue: Option<String>,
 }
 #[derive(Serialize)]
 pub(crate) struct Snapshot {
-    pub revision: u64,
-    pub files: Vec<String>,
+    pub revision: Revision,
+    pub files: Vec<RootRelativePath>,
     pub issue: Option<String>,
     pub notifications: bool,
 }
@@ -27,13 +53,13 @@ struct Entry {
     error: Option<String>,
 }
 struct Cached {
-    path: String,
+    path: RootRelativePath,
     digest: blake3::Hash,
     document: Arc<Document>,
 }
 pub(crate) struct Repository {
     root: Root,
-    entries: BTreeMap<String, Entry>,
+    entries: BTreeMap<RootRelativePath, Entry>,
     cache: VecDeque<Cached>,
     update: Update,
 }
@@ -60,7 +86,7 @@ impl Repository {
             files: self
                 .entries
                 .keys()
-                .filter(|p| is_markdown(p))
+                .filter(|path| path.is_markdown())
                 .cloned()
                 .collect(),
             issue: self.update.issue.clone(),
@@ -72,7 +98,7 @@ impl Repository {
             return false;
         }
         self.update.issue = issue;
-        self.update.revision += 1;
+        self.update.revision.advance();
         if !content_changed {
             self.update.changed.clear();
         }
@@ -101,7 +127,7 @@ impl Repository {
             // Explicitly touched paths and periodic full audits are content-
             // verified even if a filesystem reports unchanged metadata.
             let force = verify_all
-                || touched.is_some_and(|set| set.contains(&self.root.path().join(&path)));
+                || touched.is_some_and(|set| set.contains(&self.root.path().join(path.as_path())));
             if old.is_some_and(|e| e.stamp == stamp && !force && e.error.is_none()) {
                 let old = self.entries.remove(&path).expect("entry was found above");
                 entries.insert(path, old);
@@ -130,11 +156,11 @@ impl Repository {
             return Ok(false);
         }
         self.cache.retain(|c| !changed.contains(&c.path));
-        self.update.revision += 1;
+        self.update.revision.advance();
         self.update.changed = changed;
         Ok(true)
     }
-    fn read_retry(&self, path: &str) -> Result<Vec<u8>, FileError> {
+    fn read_retry(&self, path: &RootRelativePath) -> Result<Vec<u8>, FileError> {
         let mut result = self.root.read(path);
         for _ in 0..2 {
             if !matches!(&result, Err(FileError::Io { source, .. }) if matches!(source.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::Interrupted | std::io::ErrorKind::UnexpectedEof))
@@ -146,16 +172,16 @@ impl Repository {
         }
         result
     }
-    pub fn document(&mut self, path: &str) -> Result<Arc<Document>, FileError> {
-        if !is_markdown(path) || !self.entries.contains_key(path) {
-            return Err(FileError::Forbidden(path.to_owned()));
+    pub fn document(&mut self, path: &RootRelativePath) -> Result<Arc<Document>, FileError> {
+        if !path.is_markdown() || !self.entries.contains_key(path) {
+            return Err(FileError::Forbidden(path.to_string()));
         }
         let bytes = self.read_retry(path)?;
         let digest = blake3::hash(&bytes);
         if let Some(index) = self
             .cache
             .iter()
-            .position(|c| c.path == path && c.digest == digest)
+            .position(|cached| &cached.path == path && cached.digest == digest)
         {
             let cached = self.cache.remove(index).expect("cache index exists");
             let document = cached.document.clone();
@@ -164,24 +190,27 @@ impl Repository {
         }
         let source = String::from_utf8(bytes).map_err(FileError::Utf8)?;
         let document = Arc::new(Document::parse(&source)?);
-        self.cache.retain(|c| c.path != path);
+        self.cache.retain(|cached| &cached.path != path);
         while self.cache.len() >= 4 {
             self.cache.pop_front();
         }
         self.cache.push_back(Cached {
-            path: path.to_owned(),
+            path: path.clone(),
             digest,
             document: document.clone(),
         });
         Ok(document)
     }
-    pub fn image(&self, path: &str) -> Result<(Vec<u8>, &'static str), FileError> {
+    pub fn image(
+        &self,
+        path: &RootRelativePath,
+    ) -> Result<(Vec<u8>, crate::files::ImageFormat), FileError> {
         if !self.entries.contains_key(path) {
-            return Err(FileError::Forbidden(path.to_owned()));
+            return Err(FileError::Forbidden(path.to_string()));
         }
         let bytes = self.read_retry(path)?;
-        let mime = crate::files::validate_image(path, &bytes)?;
-        Ok((bytes, mime))
+        let format = crate::files::validate_image(path.as_str(), &bytes)?;
+        Ok((bytes, format))
     }
 }
 #[derive(Clone)]
@@ -207,22 +236,30 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn relative(value: &str) -> RootRelativePath {
+        RootRelativePath::new(value).unwrap()
+    }
     #[test]
     fn content_dedup_changes_and_bounded_cache() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("README.md"), "# first").unwrap();
         let mut repo = Repository::new(Root::new(dir.path(), false).unwrap()).unwrap();
-        let original = repo.document("README.md").unwrap();
+        let original = repo.document(&relative("README.md")).unwrap();
         let revision = repo.update.revision;
         assert!(!repo.refresh(None).unwrap());
         std::fs::write(dir.path().join("README.md"), "# first").unwrap();
         assert!(!repo.refresh(None).unwrap());
         assert_eq!(repo.update.revision, revision);
-        assert!(Arc::ptr_eq(&original, &repo.document("README.md").unwrap()));
+        assert!(Arc::ptr_eq(
+            &original,
+            &repo.document(&relative("README.md")).unwrap()
+        ));
         std::fs::write(dir.path().join("README.md"), "# final").unwrap();
         assert!(repo.refresh(None).unwrap());
         assert_eq!(
-            repo.document("README.md").unwrap().headings()[0].id,
+            repo.document(&relative("README.md")).unwrap().headings()[0]
+                .id()
+                .as_str(),
             "final"
         );
         for i in 0..8 {
@@ -230,7 +267,7 @@ mod tests {
         }
         repo.refresh(None).unwrap();
         for i in 0..8 {
-            repo.document(&format!("{i}.md")).unwrap();
+            repo.document(&relative(&format!("{i}.md"))).unwrap();
         }
         assert_eq!(repo.cache.len(), 4);
         std::fs::rename(
@@ -239,15 +276,16 @@ mod tests {
         )
         .unwrap();
         repo.refresh(None).unwrap();
-        assert!(repo.document("README.md").is_err());
-        assert!(repo.document("renamed.markdown").is_ok());
+        assert!(repo.document(&relative("README.md")).is_err());
+        assert!(repo.document(&relative("renamed.markdown")).is_ok());
         std::fs::remove_file(dir.path().join("renamed.markdown")).unwrap();
         repo.refresh(None).unwrap();
         assert!(
             !repo
                 .snapshot(true)
                 .files
-                .contains(&"renamed.markdown".to_owned())
+                .iter()
+                .any(|path| path.as_str() == "renamed.markdown")
         );
     }
     #[tokio::test]
@@ -256,7 +294,7 @@ mod tests {
         std::fs::write(dir.path().join("a.md"), "# before").unwrap();
         let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
         shared
-            .access(|r| r.document("a.md"))
+            .access(|r| r.document(&relative("a.md")))
             .await
             .unwrap()
             .unwrap();
@@ -266,14 +304,14 @@ mod tests {
             let shared = shared.clone();
             tasks.push(tokio::spawn(async move {
                 shared
-                    .access(|r| r.document("a.md"))
+                    .access(|r| r.document(&relative("a.md")))
                     .await
                     .unwrap()
                     .unwrap()
             }));
         }
         for task in tasks {
-            assert_eq!(task.await.unwrap().headings()[0].id, "after");
+            assert_eq!(task.await.unwrap().headings()[0].id().as_str(), "after");
         }
     }
 
@@ -295,6 +333,11 @@ mod tests {
 
         assert!(!repo.reconcile_metadata().unwrap());
         assert!(repo.refresh(None).unwrap());
-        assert_eq!(repo.document("a.md").unwrap().headings()[0].id, "other");
+        assert_eq!(
+            repo.document(&relative("a.md")).unwrap().headings()[0]
+                .id()
+                .as_str(),
+            "other"
+        );
     }
 }

@@ -1,22 +1,52 @@
-use crate::Layout;
+use crate::{DocumentRow, Layout};
+use markdown_model::LinkId;
 use ratatui_core::{buffer::Buffer, layout::Rect, text::Span, widgets::StatefulWidget};
 use unicode_width::UnicodeWidthStr;
 
 /// Caller-owned scrolling and link-selection state.
 ///
-/// The widget mutates only [`ViewState::scroll`] to clamp it during rendering.
-/// Key bindings, selection movement, and link activation belong to the host.
+/// The widget only clamps its scroll position during rendering. Key bindings,
+/// selection movement, and link activation belong to the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ViewState {
-    /// Zero-based top row in the prepared document.
-    pub scroll: usize,
-    /// Selected [`mira_markdown::Document::links`] index.
-    ///
-    /// Selection changes styling only. Opening a destination is always the
-    /// caller's explicit action. An ID absent from the layout selects nothing.
-    pub selected_link: Option<usize>,
+    scroll: usize,
+    selected_link: Option<LinkId>,
 }
 impl ViewState {
+    /// Returns the zero-based row currently shown at the top of the viewport.
+    pub const fn scroll(&self) -> DocumentRow {
+        DocumentRow::new(self.scroll)
+    }
+    /// Moves the viewport to a document-relative row.
+    pub fn scroll_to(&mut self, row: DocumentRow) {
+        self.scroll = row.index();
+    }
+    /// Requests the final possible viewport position.
+    ///
+    /// [`ViewState::clamp`] or widget rendering resolves the request against a
+    /// concrete layout and viewport height.
+    pub fn scroll_to_end(&mut self) {
+        self.scroll = usize::MAX;
+    }
+    /// Moves the viewport forward by `rows`, saturating at the integer limit.
+    pub fn scroll_forward(&mut self, rows: usize) {
+        self.scroll = self.scroll.saturating_add(rows);
+    }
+    /// Moves the viewport backward by `rows`, saturating at the first row.
+    pub fn scroll_backward(&mut self, rows: usize) {
+        self.scroll = self.scroll.saturating_sub(rows);
+    }
+    /// Returns the selected document-local link identity.
+    pub const fn selected_link(&self) -> Option<LinkId> {
+        self.selected_link
+    }
+    /// Selects a link for styling, or clears selection with `None`.
+    ///
+    /// Opening a destination remains the caller's explicit action. An ID
+    /// absent from the prepared document selects nothing.
+    pub fn select_link(&mut self, link: Option<LinkId>) {
+        self.selected_link = link;
+    }
     /// Clamps a retained scroll offset to the last full viewport.
     ///
     /// Call this after changing documents or content-area height. If the
@@ -33,7 +63,8 @@ impl ViewState {
     /// Rows above the viewport become its first row. Rows below it become its
     /// last row. With zero height, `scroll` becomes `row`. Call [`ViewState::clamp`]
     /// afterward if `row` might exceed the current layout.
-    pub fn reveal(&mut self, row: usize, height: u16) {
+    pub fn reveal(&mut self, row: DocumentRow, height: u16) {
+        let row = row.index();
         if row < self.scroll {
             self.scroll = row;
         } else if row >= self.scroll.saturating_add(usize::from(height)) {

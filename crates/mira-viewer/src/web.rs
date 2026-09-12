@@ -225,7 +225,7 @@ async fn state(cx: &Cx) -> topcoat::Result<Response> {
         serde_json::to_vec(&snapshot)?,
     ))
 }
-fn query_path(cx: &Cx) -> Result<String, files::FileError> {
+fn query_path(cx: &Cx) -> Result<files::RootRelativePath, files::FileError> {
     let query = request::uri(cx).query().unwrap_or_default();
     let mut values = query
         .split('&')
@@ -237,7 +237,7 @@ fn query_path(cx: &Cx) -> Result<String, files::FileError> {
     if values.next().is_some() {
         return Err(files::FileError::Forbidden("duplicate path".into()));
     }
-    files::decode(value)
+    files::RootRelativePath::new(files::decode(value)?)
 }
 fn file_error(error: files::FileError) -> Response {
     let status = match error {
@@ -256,7 +256,7 @@ async fn document(cx: &Cx) -> topcoat::Result<Response> {
     let result = app_context::<Web>(cx).shared.access(move |r| {
         r.document(&path).map(|doc| {
             let revision = r.update().revision;
-            serde_json::json!({ "path": path, "revision": revision, "html": crate::html::render(&doc, &path, revision), "headings": doc.headings().iter().map(|h| serde_json::json!({"id": h.id, "text": h.text, "level": h.level})).collect::<Vec<_>>() })
+            serde_json::json!({ "path": path, "revision": revision, "html": crate::html::render(&doc, &path, revision), "headings": doc.headings().iter().map(|h| serde_json::json!({"id": h.id().as_str(), "text": h.text(), "level": h.level().get()})).collect::<Vec<_>>() })
         })
     }).await?;
     match result {
@@ -279,7 +279,7 @@ async fn image(cx: &Cx) -> topcoat::Result<Response> {
         .access(move |r| r.image(&path))
         .await?
     {
-        Ok((bytes, mime)) => Ok(response(StatusCode::OK, mime, bytes)),
+        Ok((bytes, format)) => Ok(response(StatusCode::OK, format.media_type(), bytes)),
         Err(e) => Ok(file_error(e)),
     }
 }
@@ -298,14 +298,14 @@ fn event_stream(
     stop: watch::Receiver<bool>,
 ) -> impl Stream<Item = topcoat::Result<Event>> {
     futures_util::stream::unfold(
-        (updates, stop, 0_u8),
+        (updates, stop, StreamPhase::Resync),
         |(mut updates, mut stop, phase)| async move {
-            if phase == 2 {
+            if phase == StreamPhase::Complete {
                 return None;
             }
-            if phase == 1 {
+            if phase == StreamPhase::Updates {
                 tokio::select! {
-                    result = updates.changed() => if result.is_err() { return Some((Ok(Event::new().event("watch-error").data("File watcher stopped; restart mira")), (updates, stop, 2))); },
+                    result = updates.changed() => if result.is_err() { return Some((Ok(Event::new().event("watch-error").data("File watcher stopped; restart mira")), (updates, stop, StreamPhase::Complete))); },
                     _ = stop.changed() => return None,
                 }
             }
@@ -314,12 +314,23 @@ fn event_stream(
             }
             let update = updates.borrow_and_update().clone();
             let event = Event::new()
-                .event(if phase == 0 { "resync" } else { "update" })
+                .event(if phase == StreamPhase::Resync {
+                    "resync"
+                } else {
+                    "update"
+                })
                 .id(update.revision.to_string())
                 .data(serde_json::to_string(&update).unwrap_or_else(|_| "{}".into()));
-            Some((Ok(event), (updates, stop, 1)))
+            Some((Ok(event), (updates, stop, StreamPhase::Updates)))
         },
     )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamPhase {
+    Resync,
+    Updates,
+    Complete,
 }
 
 #[cfg(test)]
@@ -368,12 +379,12 @@ mod tests {
         assert!(stream.next().await.unwrap().is_ok());
         for revision in 1..1000 {
             tx.send_replace(Update {
-                revision,
+                revision: crate::repository::Revision::new(revision),
                 ..Update::default()
             });
         }
         assert!(stream.next().await.unwrap().is_ok());
-        assert_eq!(rx.borrow().revision, 999);
+        assert_eq!(rx.borrow().revision.get(), 999);
         // A new connection starts immediately at current state, not at an old ID.
         let reconnected = event_stream(rx, stopping);
         tokio::pin!(reconnected);
