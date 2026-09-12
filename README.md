@@ -1,49 +1,95 @@
 # Mira
 
-A local, read-only Markdown viewer for your terminal or browser. Mira watches
-the selected directory and reloads Markdown when files change.
+Mira is a local, read-only Markdown viewer for your terminal or browser. Run it
+in any repository or directory; Git is optional. Mira watches the selected root
+and reloads changed documents automatically.
 
-## Quick start
+## Install and run
 
-### Requirements
+Mira requires Rust 1.98 or newer. Install the `mira` executable from this
+checkout:
 
-- Rust 1.98 or newer
-- An interactive terminal for TUI mode, or a browser for Web mode
-
-Install Mira from this checkout:
-
-```bash
+```console
 cargo install --path crates/mira-viewer --locked
 ```
 
-Open Markdown files in the current directory:
+Start the TUI in the current directory:
 
-```bash
-mira --ui tui
+```console
+mira
 ```
 
-Or start the browser interface:
+Open another directory with `--root`:
 
-```bash
+```console
+mira --root /path/to/notes
+```
+
+Press `f` to choose a file, `j` / `k` to move, `Enter` to open, `?` for help,
+and `q` to quit.
+
+Start the browser interface and open it automatically:
+
+```console
 mira --ui web --open
 ```
 
-Pass another directory with `--root`:
+Web mode listens on `127.0.0.1:3000` by default and prints its URL. Use
+`--port 0` to select an available port.
 
-```bash
-mira --ui tui --root /path/to/notes
-```
+## Everyday use
 
-In the TUI, press `f` to choose a file, `j` / `k` to move, `Enter` to open,
-`?` for help, and `q` to quit. Run `mira --help` for all options.
+Mira discovers `.md` and `.markdown` files, prefers a root `README`, and honors
+`.gitignore` and `.ignore`. Both interfaces follow relative document links and
+heading anchors while preserving the current reading position during reloads.
 
-Reusable library documentation is available for
-[`markdown-model`](crates/mira-markdown/README.md) and
-[`markdown-ratatui`](crates/mira-ratatui/README.md). See
-[CONTRIBUTING.md](CONTRIBUTING.md) for development instructions.
+Useful options include:
 
-## License
+- `--include-ignored` to show ignored Markdown files
+- `--watch poll` when native filesystem notifications are unreliable
+- `--no-notifications` to hide notices without disabling automatic reloads
+
+Run `mira --help` for every option and accepted value.
+
+## Markdown support
+
+Mira supports CommonMark plus tables, task lists, and strikethrough. Raw HTML
+is displayed as text. Web mode displays supported local raster images and
+renders fenced `mermaid` blocks; the TUI displays image alternative text and
+Mermaid source. The bundled Mermaid 11.17.2 distribution retains its upstream
+<a href="crates/mira-viewer/assets/vendor/mermaid/LICENSE">MIT license</a>.
+
+## Local security boundary
+
+Markdown and filenames are treated as untrusted input. Reads stay inside the
+selected root, symlinks and unsafe link targets are rejected, raw HTML is not
+executed, and Web mode serves only discovered Markdown and signature-checked
+raster images.
+
+Web mode has no authentication or TLS. Bind a non-loopback address only on a
+trusted network or behind an authenticated TLS reverse proxy.
+
+## Reusable libraries
+
+- [`markdown-model`](crates/markdown-model/README.md) provides an owned,
+  renderer-independent Markdown document model.
+- [`markdown-ratatui`](crates/markdown-ratatui/README.md) provides
+  display-width-aware terminal layout and a caller-owned stateful widget.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and test instructions.
+
+### License
 
 <sup>
-Licensed under the <a href="LICENSE">MIT license</a>.
+Licensed under either of <a href="LICENSE-APACHE">Apache License, Version 2.0</a> or <a href="LICENSE-MIT">MIT license</a> at your option.
 </sup>
+
+<br>
+
+<sub>
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall
+be dual licensed as above, without any additional terms or conditions.
+</sub>

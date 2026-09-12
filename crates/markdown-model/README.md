@@ -20,7 +20,7 @@ Within this repository, depend on the workspace package:
 
 ```toml
 [dependencies]
-markdown-model = { path = "crates/mira-markdown" }
+markdown-model = { path = "crates/markdown-model" }
 ```
 
 After a crates.io release, use:
@@ -30,10 +30,10 @@ After a crates.io release, use:
 markdown-model = "0.1"
 ```
 
-No crates.io release is implied by this documentation. The package name was
-unclaimed when checked on 2026-09-12, but publication still requires a fresh
-registry check. The minimum supported Rust version is 1.88. The crate has no
-Cargo features, performs no I/O, and depends only on `pulldown-cmark`.
+No crates.io release is implied by this documentation; release preparation
+must verify registry availability and ownership. The minimum supported Rust
+version is 1.88. The crate has no Cargo features, performs no I/O, and depends
+only on `pulldown-cmark`.
 
 ## Parse a document
 
@@ -153,7 +153,10 @@ handling is provided by the terminal-specific `markdown-ratatui` package.
 
 ## License
 
-Licensed under the [MIT license](https://github.com/karanabe/mira/blob/main/LICENSE).
+Licensed under either the
+[Apache License, Version 2.0](https://github.com/karanabe/mira/blob/master/LICENSE-APACHE)
+or the [MIT license](https://github.com/karanabe/mira/blob/master/LICENSE-MIT) at
+your option.
 
 [`BlockKind`]: https://docs.rs/markdown-model/latest/markdown_model/enum.BlockKind.html
 [`CodeBlockKind`]: https://docs.rs/markdown-model/latest/markdown_model/enum.CodeBlockKind.html

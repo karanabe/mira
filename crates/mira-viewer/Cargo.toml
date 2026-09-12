@@ -1,7 +1,6 @@
 [package]
 name = "mira-viewer"
 description = "mira: a local read-only Markdown viewer for terminal and browser"
-homepage = "https://github.com/karanabe/mira"
 readme = "README.md"
 keywords = ["markdown", "viewer", "tui", "terminal", "web"]
 categories = ["command-line-utilities", "text-processing"]

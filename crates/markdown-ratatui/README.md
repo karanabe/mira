@@ -19,7 +19,7 @@ Within this repository:
 
 ```toml
 [dependencies]
-markdown-ratatui = { path = "crates/mira-ratatui" }
+markdown-ratatui = { path = "crates/markdown-ratatui" }
 ```
 
 After a crates.io release:
@@ -29,11 +29,11 @@ After a crates.io release:
 markdown-ratatui = "0.1"
 ```
 
-No crates.io release is implied by this documentation. The package name was
-unclaimed when checked on 2026-09-12, but publication still requires a fresh
-registry check. The minimum supported Rust version is 1.88. The crate has no
-Cargo features. Its normal dependency graph uses `ratatui-core`, not a terminal
-backend or the complete `ratatui` application crate.
+No crates.io release is implied by this documentation; release preparation
+must verify registry availability and ownership. The minimum supported Rust
+version is 1.88. The crate has no Cargo features. Its normal dependency graph
+uses `ratatui-core`, not a terminal backend or the complete `ratatui`
+application crate.
 
 ## Render Markdown from memory
 
@@ -211,7 +211,10 @@ The interactive form is `cargo run -p markdown-ratatui --example embedded`.
 
 ## License
 
-Licensed under the [MIT license](https://github.com/karanabe/mira/blob/main/LICENSE).
+Licensed under either the
+[Apache License, Version 2.0](https://github.com/karanabe/mira/blob/master/LICENSE-APACHE)
+or the [MIT license](https://github.com/karanabe/mira/blob/master/LICENSE-MIT) at
+your option.
 
 [`CellRange`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.CellRange.html
 [`CodePolicy`]: https://docs.rs/markdown-ratatui/latest/markdown_ratatui/enum.CodePolicy.html

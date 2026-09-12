@@ -67,7 +67,5 @@ dependencies are test-only and are not used by the Mira binary.
 
 ## Reporting problems
 
-For ordinary defects, open a focused issue with reproduction steps, the
-platform, the Rust version and the relevant Mira command. Do not put
-unpublished vulnerability details in a public issue; follow
-[the security policy](SECURITY.md) instead.
+Open a focused issue with reproduction steps, the platform, the Rust version,
+and the relevant Mira command.

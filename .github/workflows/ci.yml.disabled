@@ -26,11 +26,14 @@ jobs:
       - run: cargo doc --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      - name: Verify packaged license copies
+      - name: Verify license files
         run: |
-          cmp LICENSE crates/mira-markdown/LICENSE
-          cmp LICENSE crates/mira-ratatui/LICENSE
-          cmp LICENSE crates/mira-viewer/LICENSE
+          test -s LICENSE-APACHE
+          test -s LICENSE-MIT
+          cmp LICENSE-APACHE crates/markdown-model/LICENSE-APACHE
+          cmp LICENSE-MIT crates/markdown-model/LICENSE-MIT
+          cmp LICENSE-APACHE crates/markdown-ratatui/LICENSE-APACHE
+          cmp LICENSE-MIT crates/markdown-ratatui/LICENSE-MIT
       - name: Verify reusable crates independently
         run: |
           cargo check -p markdown-model

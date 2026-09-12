@@ -2,7 +2,6 @@
 name = "markdown-model"
 description = "Owned, renderer-independent Markdown documents and navigation metadata"
 documentation = "https://docs.rs/markdown-model"
-homepage = "https://github.com/karanabe/mira"
 readme = "README.md"
 keywords = ["markdown", "commonmark", "parser", "document-model"]
 categories = ["text-processing", "parser-implementations"]

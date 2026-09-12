@@ -2,7 +2,6 @@
 name = "markdown-ratatui"
 description = "Backend-independent, width-aware Markdown widgets for ratatui"
 documentation = "https://docs.rs/markdown-ratatui"
-homepage = "https://github.com/karanabe/mira"
 readme = "README.md"
 keywords = ["markdown", "ratatui", "tui", "widget", "terminal"]
 categories = ["command-line-interface", "text-processing"]
