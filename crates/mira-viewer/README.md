@@ -13,7 +13,9 @@ mira --ui tui
 ```
 
 Use `mira --ui web` for the local browser interface and `mira --help` for all
-options. The root defaults to the current directory, local content is watched
+options. Web mode uses a purple palette by default; `--color` also accepts
+`yellow`, `red`, `blue`, `green`, and `gray`. Its top bar can toggle and retain
+dark mode. The root defaults to the current directory, local content is watched
 for changes, and ignored files remain hidden unless explicitly included.
 Fenced `mermaid` code renders as a diagram in Web mode; invalid diagrams fall
 back to their source, while TUI mode displays Mermaid source as a code block.

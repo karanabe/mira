@@ -56,11 +56,19 @@ notices, scroll retention, link and cross-document anchor navigation, history,
 help, filtering, rename, repeated Escape, SIGTERM/quit, and termios restoration.
 The optional Chromium suite starts the built binary in both watcher modes and
 checks HTML/image/list reload, bundled Mermaid rendering and invalid-source
-fallback, explicit ignored-file inclusion, responsive document width, closable
-file navigation, file and text searches, browser
-Back/Forward navigation, enabled/disabled toast notices, navigation, heading
-IDs, scroll retention, delete/recreate state, SSE offline reconnect,
-external-resource suppression, raw HTML,
+fallback, explicit ignored-file inclusion, bounded reading width and a persisted
+wide view, closable file navigation, nested directory groups and keyboard
+disclosure, directory state retention across searches and live updates,
+directory counts after additions/renames/deletions, active-file ancestor reveal,
+file and text searches (including empty
+results and match controls), responsive right-side Contents navigation with a
+compact-screen popover and active-section highlighting, all supported Web color
+arguments in light and dark mode, the persisted theme toggle and system-theme
+fallback, keyboard shortcuts, mobile drawer focus and dismissal, narrow-screen
+table/code overflow, dark colors, print layout, empty-root recovery, browser
+Back/Forward navigation, enabled/disabled toast notices, navigation, heading IDs,
+scroll retention, delete/recreate state, SSE offline reconnect, external-resource
+suppression, raw HTML,
 Host/Origin/traversal/symlink rejection, response security headers, and graceful
 SIGTERM.
 

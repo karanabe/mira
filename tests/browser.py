@@ -24,12 +24,14 @@ def png(red):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', 1, 1, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes([0, red, 0, 0]))) + chunk(b'IEND', b'')
 
 @contextlib.contextmanager
-def server(root, mode='native', silent=False, include_ignored=False):
+def server(root, mode='native', silent=False, include_ignored=False, color=None):
     args = [str(BINARY), '--ui', 'web', '--root', str(root), '--port', '0', '--watch', mode, '--poll-interval', '100']
     if silent:
         args.append('--no-notifications')
     if include_ignored:
         args.append('--include-ignored')
+    if color:
+        args.extend(['--color', color])
     process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         url = process.stdout.readline().strip().removeprefix('mira: ')
@@ -103,13 +105,18 @@ def exercise(browser, mode):
             width_at_1280 = page.locator('#document').evaluate('(element) => element.getBoundingClientRect().width')
             page.set_viewport_size({'width': 1600, 'height': 900})
             width_at_1600 = page.locator('#document').evaluate('(element) => element.getBoundingClientRect().width')
+            assert width_at_1280 <= 780 and width_at_1600 <= 780, (width_at_1280, width_at_1600)
+            page.get_by_role('button', name='Wide view').click()
+            expect(page.get_by_role('button', name='Wide view')).to_have_attribute('aria-pressed', 'true')
+            width_at_1600 = page.locator('#document').evaluate('(element) => element.getBoundingClientRect().width')
             assert width_at_1600 > width_at_1280 + 200, (width_at_1280, width_at_1600)
             page.set_viewport_size({'width': 1280, 'height': 900})
             expect(page.locator('#close-sidebar')).to_have_attribute('aria-label', 'Collapse file sidebar')
-            expect(page.locator('#close-sidebar')).to_have_text('‹‹‹')
             page.locator('#close-sidebar').click()
             expect(page.locator('#sidebar')).to_be_hidden()
             expect(page.locator('#files-button')).to_have_attribute('aria-expanded', 'false')
+            page.keyboard.press('Control+k')
+            expect(page.get_by_role('searchbox', name='Find a file', exact=True)).to_be_focused()
             page.locator('#filter').fill('ignored')
             expect(page.locator('#sidebar')).to_be_visible()
             expect(page.locator('#files a')).to_have_count(1)
@@ -117,7 +124,7 @@ def exercise(browser, mode):
             expect(page.locator('#document h1')).to_have_text('Ignored document')
             table_width = page.locator('#document table').evaluate('(element) => element.getBoundingClientRect().width')
             document_width = page.locator('#document').evaluate('(element) => element.getBoundingClientRect().width')
-            assert abs(table_width - document_width) < 2, (table_width, document_width)
+            assert abs(table_width - document_width) <= 2, (table_width, document_width)
             page.go_back()
             expect(page.locator('#document h1')).to_have_text('Welcome')
             page.go_forward()
@@ -140,8 +147,16 @@ def exercise(browser, mode):
             expect(page.locator('#search-count')).to_have_text('2 / 80')
             page.locator('#text-search').press('Shift+Enter')
             expect(page.locator('#search-count')).to_have_text('1 / 80')
-            page.locator('#text-search').fill('')
+            page.get_by_role('button', name='Next match', exact=True).click()
+            expect(page.locator('#search-count')).to_have_text('2 / 80')
+            page.get_by_role('button', name='Previous match', exact=True).click()
+            expect(page.locator('#search-count')).to_have_text('1 / 80')
+            page.locator('#text-search').fill('no-such-phrase')
+            expect(page.locator('#search-count')).to_have_text('No matches')
+            expect(page.get_by_role('button', name='Next match', exact=True)).to_be_disabled()
+            page.get_by_role('button', name='Clear text search').click()
             expect(page.locator('#document mark.search-hit')).to_have_count(0)
+            expect(page.locator('#text-search')).to_be_focused()
             page.wait_for_function(
                 "() => document.querySelector('#document img').naturalWidth === 1"
             )
@@ -203,9 +218,284 @@ def exercise(browser, mode):
             page.close()
         print(mode + ': notifications disabled while reload continues passed')
 
+def reading_interface(browser):
+    """Exercise the reading layout and keyboard/touch navigation independently of watchers."""
+    with tempfile.TemporaryDirectory() as temp:
+        root = pathlib.Path(temp)
+        (root / 'sub').mkdir()
+        (root / 'README.md').write_text('# Reading space\n\nA calm place to read. 日本語の文章も読みやすく。\n\n'
+                                       + 'A paragraph with [a link](sub/notes.md).\n\n' * 30
+                                       + '## Further reading\n\n' + 'More content.\n\n' * 30)
+        (root / 'sub/notes.md').write_text('# Notes\n\n```text\n' + 'long-code-' * 100
+                                          + '\n```\n\n| ' + ' | '.join('Column ' + str(i) for i in range(12))
+                                          + ' |\n|' + '---|' * 12 + '\n| ' + ' | '.join(['Value'] * 12) + ' |')
+        (root / 'plain.md').write_text('A document without headings.')
+        with server(root) as url:
+            context = browser.new_context(viewport={'width': 1440, 'height': 900}, color_scheme='light')
+            page = context.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(url)
+            expect(page.locator('#document')).to_have_attribute('aria-busy', 'false')
+            expect(page.get_by_role('button', name='Back', exact=True)).to_be_disabled()
+            expect(page).to_have_title('README.md · mira')
+            expect(page.locator('html')).to_have_attribute('data-color', 'purple')
+            theme_button = page.get_by_role('button', name='Dark mode')
+            expect(theme_button).to_have_attribute('aria-pressed', 'false')
+            theme_button.click()
+            expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+            expect(theme_button).to_have_attribute('aria-pressed', 'true')
+            page.reload()
+            expect(theme_button).to_have_attribute('aria-pressed', 'true')
+            theme_button.click()
+            expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+            page.evaluate("localStorage.removeItem('mira-theme')")
+            page.reload()
+            expect(theme_button).to_have_attribute('aria-pressed', 'false')
+            page.keyboard.press('Tab')
+            expect(page.get_by_role('link', name='Skip to document')).to_be_focused()
+            before_skip = page.url
+            page.keyboard.press('Enter')
+            expect(page.get_by_role('main')).to_be_focused()
+            assert page.url == before_skip
+            # Contents stays beside the document on wide screens and scales down
+            # before switching to a non-shifting popover on compact screens.
+            contents = page.get_by_role('navigation', name='Document contents')
+            expect(contents).to_be_visible()
+            expect(page.get_by_role('button', name='Contents')).to_be_hidden()
+            reading_link = contents.get_by_role('link', name='Reading space')
+            further_link = contents.get_by_role('link', name='Further reading')
+            expect(reading_link).to_have_attribute('aria-current', 'location')
+            document_box = page.locator('#document').bounding_box()
+            contents_box = page.locator('#contents').bounding_box()
+            assert document_box and contents_box
+            assert contents_box['x'] >= document_box['x'] + document_box['width'], (document_box, contents_box)
+            page.locator('#reader').evaluate('(element) => { element.scrollTop = 600; }')
+            sticky_contents_y = page.locator('#contents').bounding_box()['y']
+            page.locator('#reader').evaluate('(element) => { element.scrollTop = 800; }')
+            assert abs(page.locator('#contents').bounding_box()['y'] - sticky_contents_y) <= 1
+            page.locator('#reader').evaluate('(element) => { element.scrollTop = element.scrollHeight; }')
+            expect(further_link).to_have_attribute('aria-current', 'location')
+            expect(reading_link).not_to_have_attribute('aria-current', 'location')
+            page.locator('#reader').evaluate('(element) => { element.scrollTop = 0; }')
+            expect(reading_link).to_have_attribute('aria-current', 'location')
+            wide_contents_width = contents_box['width']
+            page.set_viewport_size({'width': 1100, 'height': 900})
+            compact_contents_width = page.locator('#contents').bounding_box()['width']
+            assert compact_contents_width < wide_contents_width, (compact_contents_width, wide_contents_width)
+            page.set_viewport_size({'width': 1000, 'height': 900})
+            expect(contents).to_be_hidden()
+            expect(page.get_by_role('button', name='Contents')).to_be_visible()
+            before = page.locator('#document h1').bounding_box()
+            page.get_by_role('button', name='Contents').click()
+            expect(contents).to_be_visible()
+            assert page.locator('#document h1').bounding_box() == before
+            page.keyboard.press('Escape')
+            expect(page.get_by_role('button', name='Contents')).to_be_focused()
+            expect(contents).to_be_hidden()
+            page.get_by_role('button', name='Contents').click()
+            contents.get_by_role('link', name='Further reading').click()
+            expect(contents).to_be_hidden()
+            expect(page.locator('#headings a[data-anchor="further-reading"]')).to_have_attribute('aria-current', 'location')
+            heading = page.locator('#document h2').bounding_box()
+            toolbar = page.locator('.document-toolbar').bounding_box()
+            assert heading['y'] >= toolbar['y'] + toolbar['height'], (heading, toolbar)
+            expect(page.get_by_role('main')).to_be_focused()
+            page.get_by_role('button', name='Wide view').click()
+            page.reload()
+            expect(page.get_by_role('button', name='Wide view')).to_have_attribute('aria-pressed', 'true')
+            page.get_by_role('button', name='Wide view').click()
+            page.get_by_role('searchbox', name='Find a file', exact=True).fill('does-not-exist')
+            expect(page.get_by_text('No matching files', exact=True)).to_be_visible()
+            page.get_by_role('button', name='Clear filter', exact=True).click()
+            expect(page.locator('#files a')).to_have_count(3)
+            page.get_by_role('searchbox', name='Find a file', exact=True).fill('plain')
+            page.keyboard.press('Enter')
+            expect(page.locator('#document')).to_have_text('A document without headings.')
+            expect(page.locator('#contents')).to_be_hidden()
+            page.locator('#filter').fill('')
+            # The mobile drawer contains focus and returns it to its trigger.
+            page.set_viewport_size({'width': 390, 'height': 844})
+            expect(page.locator('#sidebar')).to_be_hidden()
+            page.get_by_role('button', name='Toggle files').click()
+            expect(page.get_by_role('dialog', name='File navigation')).to_be_visible()
+            expect(page.locator('#filter')).to_be_focused()
+            page.get_by_role('button', name='Collapse file sidebar').focus()
+            page.keyboard.press('Shift+Tab')
+            expect(page.locator('summary[aria-label="sub directory"]')).to_be_focused()
+            page.keyboard.press('Tab')
+            expect(page.get_by_role('button', name='Collapse file sidebar')).to_be_focused()
+            page.keyboard.press('Escape')
+            expect(page.get_by_role('button', name='Toggle files')).to_be_focused()
+            expect(page.locator('#sidebar')).to_be_hidden()
+            page.get_by_role('button', name='Toggle files').click()
+            page.locator('#sidebar-backdrop').click(position={'x': 380, 'y': 300})
+            expect(page.locator('#sidebar')).to_be_hidden()
+            page.keyboard.press('Control+k')
+            page.locator('summary[aria-label="sub directory"]').click()
+            page.get_by_role('link', name='sub/notes.md', exact=True).click()
+            expect(page.locator('#document h1')).to_have_text('Notes')
+            expect(page.locator('#sidebar')).to_be_hidden()
+            expect(page.get_by_role('main')).to_be_focused()
+            # Wide content scrolls locally, leaving the document and tools within the viewport.
+            for width in [320, 390, 768, 1024, 1600]:
+                page.set_viewport_size({'width': width, 'height': 900})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                assert page.locator('#reader').evaluate('(e) => e.scrollWidth <= e.clientWidth'), width
+            page.set_viewport_size({'width': 390, 'height': 844})
+            assert page.locator('#document pre').evaluate('(e) => e.scrollWidth > e.clientWidth')
+            assert page.locator('.table-scroll').evaluate('(e) => e.scrollWidth > e.clientWidth')
+            page.get_by_role('group', name='Code block, scrollable').focus()
+            page.keyboard.press('ArrowRight')
+            page.wait_for_function("() => document.querySelector('#document pre').scrollLeft > 0")
+            page.get_by_role('group', name='Table, scrollable').focus()
+            page.keyboard.press('ArrowRight')
+            page.wait_for_function("() => document.querySelector('.table-scroll').scrollLeft > 0")
+            contents_button = page.get_by_role('button', name='Contents')
+            expect(contents_button).to_be_visible()
+            assert contents_button.bounding_box()['width'] <= 44
+            contents_button.click()
+            mobile_contents_box = page.locator('#contents').bounding_box()
+            assert mobile_contents_box['x'] >= 0
+            assert mobile_contents_box['x'] + mobile_contents_box['width'] <= 390
+            page.keyboard.press('Escape')
+            page.get_by_role('searchbox', name='Find text in document').fill('missing')
+            expect(page.locator('#search-count')).to_have_text('No matches')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.keyboard.press('Escape')
+            expect(page.locator('#text-search')).to_have_value('')
+            # With no saved override, follow the OS palette and hide application chrome in print output.
+            page.emulate_media(color_scheme='dark')
+            expect(theme_button).to_have_attribute('aria-pressed', 'true')
+            assert page.locator('#reader').evaluate('(e) => getComputedStyle(e).backgroundColor') == 'rgb(35, 31, 44)'
+            page.emulate_media(media='print', color_scheme='light')
+            expect(page.locator('.app-header')).to_be_hidden()
+            expect(page.locator('.document-toolbar')).to_be_hidden()
+            expect(page.locator('#document h1')).to_be_visible()
+            assert not errors, errors
+            context.close()
+        # An empty root recovers automatically when the first document arrives.
+        with tempfile.TemporaryDirectory() as empty:
+            with server(pathlib.Path(empty)) as url:
+                page = browser.new_page(color_scheme='light')
+                page.goto(url)
+                expect(page.locator('#document h1')).to_have_text('No Markdown files')
+                expect(page.locator('#document')).to_have_attribute('aria-busy', 'false')
+                expect(page.locator('#contents')).to_be_hidden()
+                (pathlib.Path(empty) / 'first.md').write_text('# First document')
+                expect(page.locator('#document h1')).to_have_text('First document')
+                page.close()
+        palettes = {
+            'purple': ('rgb(109, 75, 176)', 'rgb(197, 165, 243)'),
+            'yellow': ('rgb(137, 100, 0)', 'rgb(231, 197, 87)'),
+            'red': ('rgb(164, 66, 75)', 'rgb(239, 155, 163)'),
+            'blue': ('rgb(52, 109, 165)', 'rgb(136, 188, 237)'),
+            'green': ('rgb(53, 118, 80)', 'rgb(130, 201, 156)'),
+            'gray': ('rgb(89, 99, 111)', 'rgb(190, 196, 202)'),
+        }
+        for color, (light_accent, dark_accent) in palettes.items():
+            with server(root, color=color) as url:
+                page = browser.new_page(color_scheme='light')
+                page.goto(url)
+                expect(page.locator('html')).to_have_attribute('data-color', color)
+                current_file = page.locator('#files a[aria-current="page"]')
+                assert current_file.evaluate('(element) => getComputedStyle(element).color') == light_accent
+                page.get_by_role('button', name='Dark mode').click()
+                assert current_file.evaluate('(element) => getComputedStyle(element).color') == dark_accent
+                page.close()
+        print('reading interface: layout, active contents, color palettes, theme toggle, keyboard, mobile, overflow, print and empty state passed')
+
+def directory_navigation(browser):
+    with tempfile.TemporaryDirectory() as temp:
+        root = pathlib.Path(temp)
+        (root / 'docs/api').mkdir(parents=True)
+        (root / 'examples').mkdir()
+        (root / 'specs & notes').mkdir()
+        (root / 'README.md').write_text('# Home\n\n[API guide](docs/api/guide.md)')
+        (root / 'docs/guide.md').write_text('# Documentation')
+        (root / 'docs/api/guide.md').write_text('# API guide')
+        (root / 'examples/guide.md').write_text('# Example guide')
+        (root / 'specs & notes/手順.md').write_text('# 日本語の手順')
+        with server(root) as url:
+            page = browser.new_page(viewport={'width': 1280, 'height': 900})
+            page.goto(url)
+            expect(page.locator('#document h1')).to_have_text('Home')
+            docs = page.locator('details[data-directory="docs"]')
+            api = page.locator('details[data-directory="docs/api"]')
+            examples = page.locator('details[data-directory="examples"]')
+            docs_toggle = docs.locator(':scope > summary')
+            api_toggle = api.locator(':scope > summary')
+            example_toggle = examples.locator(':scope > summary')
+            nested_link = page.get_by_role('link', name='docs/api/guide.md', exact=True)
+            search = page.get_by_role('searchbox', name='Find a file', exact=True)
+            # Initial navigation shows the root files and closed directory groups.
+            expect(docs_toggle).to_be_visible()
+            expect(docs_toggle.locator('.directory-count')).to_have_text('2')
+            expect(page.get_by_role('link', name='docs/guide.md', exact=True)).to_be_hidden()
+            expect(api_toggle).to_be_hidden()
+            docs_toggle.focus()
+            page.keyboard.press('Enter')
+            expect(api_toggle).to_be_visible()
+            expect(nested_link).to_be_hidden()
+            api_toggle.focus()
+            page.keyboard.press('Space')
+            expect(nested_link).to_be_visible()
+            # Search reveals matching ancestors without replacing the normal open state.
+            search.fill('GUIDE')
+            expect(page.locator('#files a:visible')).to_have_count(3)
+            expect(page.get_by_role('link', name='examples/guide.md', exact=True)).to_be_visible()
+            search.fill('')
+            expect(nested_link).to_be_visible()
+            expect(page.get_by_role('link', name='examples/guide.md', exact=True)).to_be_hidden()
+            docs_toggle.click()
+            search.fill('docs/api')
+            expect(nested_link).to_be_visible()
+            expect(page.locator('#files a:visible')).to_have_count(1)
+            search.fill('')
+            expect(api_toggle).to_be_hidden()
+            # Live file changes keep directory state and keyboard focus intact.
+            example_toggle.focus()
+            (root / 'examples/new.md').write_text('# New example')
+            expect(example_toggle.locator('.directory-count')).to_have_text('2')
+            expect(example_toggle).to_be_focused()
+            expect(page.get_by_role('link', name='examples/new.md', exact=True)).to_be_hidden()
+            # Document links reveal the selected file's ancestors, including closed groups.
+            page.locator('#document').get_by_role('link', name='API guide').click()
+            expect(page.locator('#document h1')).to_have_text('API guide')
+            expect(nested_link).to_be_visible()
+            expect(nested_link).to_have_attribute('aria-current', 'page')
+            docs_toggle.click()
+            (root / 'docs/api/guide.md').write_text('# API guide updated')
+            expect(page.locator('#document h1')).to_have_text('API guide updated')
+            expect(api_toggle).to_be_hidden()
+            search.fill('docs/api')
+            page.keyboard.press('Enter')
+            expect(page.locator('#document')).to_have_attribute('aria-busy', 'false')
+            search.fill('')
+            expect(nested_link).to_be_visible()
+            # Filtering keeps full paths unambiguous, including Unicode and punctuation.
+            search.fill('手順')
+            expect(page.locator('summary[aria-label="specs & notes directory"]')).to_be_visible()
+            page.keyboard.press('Enter')
+            expect(page.locator('#document h1')).to_have_text('日本語の手順')
+            search.fill('')
+            (root / 'examples/new.md').rename(root / 'docs/moved.md')
+            expect(example_toggle.locator('.directory-count')).to_have_text('1')
+            expect(docs_toggle.locator('.directory-count')).to_have_text('3')
+            (root / 'examples/guide.md').unlink()
+            expect(example_toggle).to_have_count(0)
+            # A direct URL opens every ancestor on first load as well.
+            page.goto(url + '/?file=docs%2Fapi%2Fguide.md')
+            expect(page.locator('#document h1')).to_have_text('API guide updated')
+            expect(nested_link).to_be_visible()
+            page.close()
+        print('directory navigation: hierarchy, keyboard disclosure, filtering, state retention, live counts, rename and active-file reveal passed')
+
 if __name__ == '__main__':
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
+        reading_interface(browser)
+        directory_navigation(browser)
         for mode in ['native', 'poll']:
             exercise(browser, mode)
         browser.close()

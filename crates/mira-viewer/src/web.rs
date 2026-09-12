@@ -1,6 +1,6 @@
 use crate::{
     AppError,
-    cli::Args,
+    cli::{Args, BaseColor},
     files,
     repository::{Shared, Update},
 };
@@ -27,6 +27,7 @@ struct Web {
     updates: watch::Receiver<Update>,
     authorities: Vec<String>,
     notifications: bool,
+    color: BaseColor,
     stop: watch::Receiver<bool>,
 }
 pub(crate) async fn run(
@@ -54,6 +55,7 @@ pub(crate) async fn run(
             updates,
             authorities,
             notifications: !args.no_notifications,
+            color: args.color,
             stop: stopping,
         })
         .layer(guard)
@@ -180,12 +182,10 @@ async fn guard(cx: &Cx, body: Body, next: Next<'_>) -> topcoat::Result<Response>
     Ok(response)
 }
 #[route(GET "/")]
-async fn index() -> topcoat::Result<Response> {
-    Ok(response(
-        StatusCode::OK,
-        "text/html; charset=utf-8",
-        include_str!("../assets/index.html"),
-    ))
+async fn index(cx: &Cx) -> topcoat::Result<Response> {
+    let color = app_context::<Web>(cx).color.as_str();
+    let page = include_str!("../assets/index.html").replace("__MIRA_COLOR__", color);
+    Ok(response(StatusCode::OK, "text/html; charset=utf-8", page))
 }
 #[route(GET "/vendor/mermaid.min.js")]
 async fn mermaid_script() -> topcoat::Result<Response> {

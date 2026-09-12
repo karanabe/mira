@@ -31,6 +31,7 @@ Useful options:
 
 ```text
 --include-ignored          include .gitignore/.ignore matches
+--color <color>            Web palette: purple, yellow, red, blue, green, or gray
 --watch native|poll        choose native events or portable polling
 --poll-interval <ms>       reconciliation interval, 100–60000
 --no-notifications         hide update notices while reload stays active
@@ -59,14 +60,39 @@ Relative paths are resolved from the current document. A link to another file's
 anchor opens that document and its heading. External `http`, `https`, and
 `mailto` links require an explicit click or Enter action.
 
-Web mode has a closable Files panel, file and in-document text searches in the
-top navigation bar, a document table of contents, and a Back button. Enter and
-Shift-Enter move between text matches. Document and anchor navigation is
-recorded in browser history, so the browser's Back and Forward controls work
-too. The URL holds the current file and anchor. During reload it retains the
-nearest heading and viewport offset when possible. The Markdown view uses the
-available browser width and grows or shrinks with the window. Text search is
-limited to the first 1,000 matches in the displayed document.
+Web mode provides a searchable Files sidebar, in-document search in the top
+bar, and a responsive Contents list. It stays visible to the right of the
+document on wider screens, becomes narrower with the available space, and
+collapses into a compact popover on smaller screens. The entry for the section
+currently being read is highlighted as the document scrolls. Files are grouped
+in nested, collapsible directories with document counts. Root files remain
+visible; directories start collapsed and the current document's ancestors open
+when navigating to it. Click a directory or focus it with Tab and press Enter
+or Space to toggle it. Open/closed state is retained during live updates.
+Filtering matches the full path and opens matching directories temporarily;
+clearing the search restores their previous state.
+Use `Ctrl-K` (`Cmd-K` on macOS) to open file search, then Enter to open the first
+result. On small screens, Files opens as a drawer; choose a file, press Escape,
+or tap outside it to close. Keyboard focus stays inside the open mobile drawer.
+
+The reading layout uses a purple light/dark palette by default; start Web mode
+with `--color yellow`, `red`, `blue`, `green`, or `gray` to select another base
+color. Fonts include Japanese fallbacks, relaxed letter spacing and line height,
+and a comfortable line length, with **Wide view** for tables and code that
+benefit from the full available width. The Wide view preference is saved in the
+browser for the current server address when browser storage is available. Colors
+initially follow the system's light or dark setting. The Dark mode button in the
+top bar overrides it, and the choice is saved for the current server address
+when browser storage is available. Printing shows the document without
+navigation controls. Overflowing code blocks and tables can be focused with Tab
+and scrolled with the arrow keys.
+
+Enter and Shift-Enter, or the arrow buttons beside text search, move between
+matches; Escape or the clear button removes the highlights. Text search is
+limited to the first 1,000 matches in the displayed document. Document and
+anchor navigation is recorded in browser history, so Back and Forward work
+too. The URL holds the current file and anchor. During live reload, the viewer
+retains the nearest heading and viewport offset when possible.
 
 TUI keys:
 
