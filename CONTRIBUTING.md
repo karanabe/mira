@@ -5,7 +5,10 @@ and add tests at the lowest layer that owns the behavior.
 
 ## Development setup
 
-Mira requires Rust 1.98 or newer. Clone or check out the repository, then run:
+The complete Mira application requires Rust 1.98 or newer. The reusable
+`markdown-model` and `markdown-ratatui` packages declare Rust 1.88 as their
+MSRV; public library changes should also be checked with that toolchain. Clone
+or check out the repository, then run:
 
 ```console
 cargo build --workspace
@@ -14,13 +17,9 @@ cargo test --workspace --all-features
 
 The workspace contains two reusable libraries and one application:
 
-- `mira-markdown` owns the parsed, renderer-independent document model.
-- `mira-ratatui` owns terminal-cell layout and rendering.
+- `markdown-model` owns the parsed, renderer-independent document model.
+- `markdown-ratatui` owns terminal-cell layout and rendering.
 - `mira-viewer` owns filesystem access, watching, the TUI and the Web UI.
-
-Read [Architecture](docs/architecture.md) before moving responsibilities across
-those boundaries. Foundation choices and their tradeoffs are recorded in
-[ADR 0001](docs/adr/0001-foundations.md).
 
 ## Before submitting a change
 
