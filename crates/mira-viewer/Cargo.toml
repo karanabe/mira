@@ -16,6 +16,8 @@ path = "src/main.rs"
 markdown-model.workspace = true
 markdown-ratatui.workspace = true
 ratatui.workspace = true
+vim-navigation = "0.2.1"
+unicode-width.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs"] }
 topcoat = { version = "=0.7.0", default-features = false, features = ["serve", "sse"] }

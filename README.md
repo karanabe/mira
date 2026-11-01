@@ -25,7 +25,8 @@ Open another directory with `--root`:
 mira --root /path/to/notes
 ```
 
-Press `f` to choose a file, `j` / `k` to move, `Enter` to open, `?` for help,
+Press `Space f f` to find a file, `Space n` for directories, `j` / `k` to move,
+`Enter` to open, `F1` for help,
 and `q` to quit.
 
 Start the browser interface and open it automatically:
@@ -50,6 +51,65 @@ Useful options include:
 - `--no-notifications` to hide notices without disabling automatic reloads
 
 Run `mira --help` for every option and accepted value.
+
+### Terminal navigation and search
+
+The TUI uses `vim-navigation` for read-only cursor and viewport movement over
+rendered Markdown rows. `h/j/k/l` and arrow keys move the cursor; `w/b/e` and
+`W/B/E` move by words; `0`, `^`, and `$` move within a row. Use `gg` / `G` for
+the first / last row, counts such as `12j` or `12G`, `Ctrl-D/U` for half pages,
+and `Ctrl-F/B` or PageDown/PageUp for pages. `H/M/L` select the top, middle, or
+bottom visible row; `zz/zt/zb` reposition the viewport around the cursor.
+
+Space is the leader key in Normal mode. Press the following keys in sequence
+(not simultaneously); a hint appears while a leader sequence is pending, and
+Esc cancels it. Space no longer pages down; use PageDown or `Ctrl-F`.
+
+| Keys | Action |
+| --- | --- |
+| `Space f f` | Find a Markdown file by relative path |
+| `Space f g` | Search text across all discovered Markdown documents |
+| `Space n` or `Ctrl-N` | Toggle the directory list |
+| `/` or `?` | Search the current document forward or backward |
+| `n` / `N` | Next / previous match in the current document |
+
+The filename picker uses case-insensitive substring matching. Both pickers
+start in input mode: type a query, select with arrows or `Ctrl-j/k` (also
+`Ctrl-n/p`), and press Enter to open the selection. Esc switches to Normal
+mode, where `j/k`, `gg/G`, and counts move through results; `i` resumes typing
+and another Esc closes the picker. Backspace deletes a character and `Ctrl-U`
+clears the query. Space, `/`, `?`, `q`, and `j` are literal while typing.
+
+Workspace text search covers **rendered Markdown text**, including diagram
+labels, using the same literal smart-case matching as document search.
+Lowercase queries ignore case; queries with uppercase letters match case
+exactly. Results show a relative path, a rendered row number (not a source
+line number), and surrounding text; wide terminals also show a preview pane.
+Enter opens the selected occurrence, highlights the query, and enables `n/N`
+within that document. Searches run in the background after a brief typing
+pause; editing the query or closing the picker cancels the previous request.
+Resize and repository updates refresh the results. At most 2,000 matches are
+retained, with an explicit limit indicator; unreadable documents and documents
+exceeding rendering limits are counted as skipped. Discovery, ignore settings,
+symlink restrictions, and file-size limits apply to both pickers.
+
+The directory list shows folders containing discovered Markdown files and
+opens with the current file selected. Use `j/k` or counted motions to select,
+`l` / Right to expand or open, `h` / Left to collapse or move to the parent,
+and Enter to toggle a folder or open a file. `Space n` / `Ctrl-N` closes the
+list when already open. Empty or ignored-only folders are not shown.
+
+`/` and `?` remain local to the current document and never launch workspace
+search. Press Enter to search, or Esc to cancel without changing the previous
+query. Matches are highlighted, including across wrapped text rows; `n/N`
+wrap at the ends and accept counts. Empty Enter repeats the previous query.
+Tab / Shift-Tab select links, Enter opens the selected link, and Backspace /
+`Ctrl-O` returns to the previous document and reading position.
+
+`F1` opens help, Esc closes panels, and `q` quits outside input prompts.
+`Ctrl-C` and `Ctrl-Q` always quit. With file commands behind the leader,
+`f/F/t/T` now perform Vim character find/till motions, `;/,` repeat/reverse
+them, and `Ctrl-P` moves up in the document.
 
 ## Markdown support
 

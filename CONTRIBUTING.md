@@ -20,6 +20,12 @@ The workspace contains two reusable libraries and one application:
 - `markdown-model` owns the parsed, renderer-independent document model.
 - `markdown-ratatui` owns terminal-cell layout and rendering.
 - `mira-viewer` owns filesystem access, watching, the TUI and the Web UI.
+  Its `tui::directory` module derives the directory tree from discovered paths;
+  `tui::workspace_search` owns debouncing, cancellation and bounded cross-file
+  results. Each search reads through the repository and performs layout/search
+  on blocking workers, using the same rendered-text matcher as document search.
+  Panel/leader/input transitions remain owned by the TUI; the repository's
+  discovery and containment policy is shared by both interfaces.
 
 ## Before submitting a change
 
