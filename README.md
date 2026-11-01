@@ -79,6 +79,14 @@ original Mermaid source.
 Conversion is local to `markdown-ratatui`'s private `mermaid` module and runs
 without JavaScript, subprocesses, or network access.
 
+Web diagrams use a subtle celestial palette that follows light and dark mode,
+preserving the source's node shapes and connections. Wide diagrams retain their
+text size and scroll horizontally. Click a diagram or its **Expand** button to
+open a larger viewer. Use **+** / **−** to zoom, **100%** (or `0`) for actual size,
+and **Fit** to see the whole diagram. Scroll to explore, then press `Escape` or
+**Close diagram** to return to the document. Reloading or changing documents
+closes the viewer so the refreshed diagram is shown in the document.
+
 ## Local security boundary
 
 Markdown and filenames are treated as untrusted input. Reads stay inside the

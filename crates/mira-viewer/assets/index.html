@@ -82,6 +82,23 @@
       </div>
     </main>
   </div>
+  <dialog id="diagram-dialog" aria-labelledby="diagram-title" aria-describedby="diagram-help">
+    <div class="diagram-toolbar">
+      <h2 id="diagram-title" class="diagram-label">Diagram</h2>
+      <button id="diagram-close" class="icon-button" type="button" aria-label="Close diagram" title="Close (Escape)" autofocus><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+    </div>
+    <div class="diagram-controls" role="group" aria-label="Diagram zoom">
+      <button id="diagram-zoom-out" type="button" aria-label="Zoom out">−</button>
+      <output id="diagram-zoom" aria-live="polite" aria-label="Zoom level">100%</output>
+      <button id="diagram-zoom-in" type="button" aria-label="Zoom in">+</button>
+      <button id="diagram-reset" type="button" title="Actual size">100%</button>
+      <button id="diagram-fit" type="button" aria-pressed="false">Fit</button>
+    </div>
+    <div id="diagram-viewport" tabindex="0" role="group" aria-label="Diagram, scrollable">
+      <div id="diagram-canvas"></div>
+    </div>
+    <p id="diagram-help">Scroll to explore · + / − to zoom · 0 for actual size · Escape to close</p>
+  </dialog>
   <div id="notice" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

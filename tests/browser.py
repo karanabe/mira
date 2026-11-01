@@ -5,6 +5,7 @@ Run: python tests/browser.py [path/to/mira]. No Node is used by the product.
 import contextlib
 import json
 import pathlib
+import re
 import signal
 import struct
 import subprocess
@@ -405,6 +406,115 @@ def reading_interface(browser):
                 page.close()
         print('reading interface: layout, active contents, color palettes, theme toggle, keyboard, mobile, overflow, print and empty state passed')
 
+def diagram_viewer(browser):
+    with tempfile.TemporaryDirectory() as temp:
+        root = pathlib.Path(temp)
+        source = (pathlib.Path(__file__).parent / 'fixtures/diagrams.md').read_text()
+        (root / 'README.md').write_text(source)
+        with server(root) as url:
+            page = browser.new_page(viewport={'width': 1280, 'height': 900}, color_scheme='light')
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(url)
+            expect(page.locator('#document')).to_have_attribute('aria-busy', 'false')
+            diagrams = page.locator('.mermaid-diagram')
+            expect(diagrams).to_have_count(4)
+            expect(page.locator('.mermaid-error')).to_have_count(0)
+            preview = diagrams.first.locator('.diagram-preview')
+            svg = preview.locator('svg')
+            width = svg.evaluate('(e) => e.viewBox.baseVal.width')
+            assert abs(svg.bounding_box()['width'] - width) < 1
+            assert preview.evaluate('(e) => e.scrollWidth > e.clientWidth')
+            # Source accessibility metadata, colors and meaningful shapes survive theming.
+            expect(svg).to_have_attribute('aria-labelledby', re.compile('.+'))
+            assert diagrams.last.locator('.custom > rect').evaluate('(e) => getComputedStyle(e).fill') == 'rgb(18, 52, 86)'
+            expect(diagrams.last.locator('.node polygon')).to_have_count(1)
+            expect(diagrams.last.locator('.node circle')).to_have_count(1)
+            preview.scroll_into_view_if_needed()
+            page.screenshot(path='/tmp/mira-diagram-light.png')
+            trigger = diagrams.first.get_by_role('button', name='Expand diagram')
+            dialog = page.get_by_role('dialog', name='Diagram', exact=True)
+            # A click on the picture opens actual size, without duplicate SVG IDs.
+            preview.click(position={'x': 40, 'y': 40})
+            expect(dialog).to_be_visible()
+            expect(page.get_by_role('button', name='Close diagram')).to_be_focused()
+            expanded = page.locator('#diagram-canvas > svg')
+            expect(preview.locator('svg')).to_have_count(0)
+            assert abs(expanded.bounding_box()['width'] - width) < 1
+            assert page.evaluate('''() => {
+                const ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+                return ids.length === new Set(ids).size;
+            }''')
+            page.get_by_role('button', name='Zoom in', exact=True).click()
+            expect(page.locator('#diagram-zoom')).to_have_text('125%')
+            assert abs(expanded.bounding_box()['width'] - width * 1.25) < 1
+            page.keyboard.press('-')
+            expect(page.locator('#diagram-zoom')).to_have_text('100%')
+            page.get_by_role('button', name='Fit', exact=True).click()
+            viewport = page.locator('#diagram-viewport')
+            assert viewport.evaluate('(e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight')
+            page.screenshot(path='/tmp/mira-diagram-expanded.png')
+            # Fit follows viewport resizing, including phones; 0 restores readable text.
+            for viewport_width in [320, 390, 768, 1600]:
+                page.set_viewport_size({'width': viewport_width, 'height': 844})
+                page.wait_for_function('''() => {
+                    const e = document.getElementById('diagram-viewport');
+                    return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight;
+                }''')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.set_viewport_size({'width': 390, 'height': 844})
+            page.keyboard.press('0')
+            expect(page.locator('#diagram-zoom')).to_have_text('100%')
+            viewport.focus()
+            page.keyboard.press('ArrowRight')
+            page.wait_for_function("() => document.getElementById('diagram-viewport').scrollLeft > 0")
+            page.screenshot(path='/tmp/mira-diagram-mobile.png')
+            for _ in range(9):
+                page.keyboard.press('Tab')
+                assert dialog.evaluate('(e) => e.contains(document.activeElement)')
+            page.keyboard.press('Escape')
+            expect(dialog).to_be_hidden()
+            expect(trigger).to_be_focused()
+            assert abs(svg.bounding_box()['width'] - width) < 1
+            # Inline overflow remains local on small screens and supports keyboard scrolling.
+            assert page.locator('#reader').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+            preview.focus()
+            page.keyboard.press('ArrowRight')
+            page.wait_for_function("() => document.querySelector('.diagram-preview').scrollLeft > 0")
+            # Each diagram can open independently using native button keyboard activation.
+            second_trigger = diagrams.nth(1).get_by_role('button', name='Expand diagram')
+            second_trigger.focus()
+            page.keyboard.press('Enter')
+            expect(dialog).to_be_visible()
+            expect(expanded).to_contain_text('地球 / Earth')
+            page.get_by_role('button', name='Close diagram').click()
+            expect(second_trigger).to_be_focused()
+            page.set_viewport_size({'width': 1280, 'height': 900})
+            page.get_by_role('button', name='Dark mode').click()
+            expect(page.locator('#document')).to_have_attribute('aria-busy', 'false')
+            expect(diagrams).to_have_count(4)
+            assert diagrams.last.locator('.custom > rect').evaluate('(e) => getComputedStyle(e).fill') == 'rgb(18, 52, 86)'
+            preview.scroll_into_view_if_needed()
+            page.screenshot(path='/tmp/mira-diagram-dark.png')
+            # Refresh closes the stale expanded view and renders the new source.
+            trigger.click()
+            (root / 'README.md').write_text(source.replace('Observe))', 'Observe again))'))
+            expect(dialog).to_be_hidden(timeout=10000)
+            expect(diagrams.first).to_contain_text('Observe again')
+            expect(page.locator('#diagram-canvas svg')).to_have_count(0)
+            expect(page.locator('#document')).to_have_attribute('aria-busy', 'false')
+            # Printing restores an expanded SVG to the document and fits it to paper.
+            trigger.click()
+            page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+            page.emulate_media(media='print')
+            expect(dialog).to_be_hidden()
+            expect(svg).to_be_visible()
+            expect(trigger).to_be_hidden()
+            assert svg.bounding_box()['width'] <= diagrams.first.bounding_box()['width']
+            assert not errors, errors
+            page.close()
+        print('diagrams: celestial themes, source styles, natural size, zoom, fit, keyboard, mobile, refresh and print passed')
+
 def directory_navigation(browser):
     with tempfile.TemporaryDirectory() as temp:
         root = pathlib.Path(temp)
@@ -495,6 +605,7 @@ if __name__ == '__main__':
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         reading_interface(browser)
+        diagram_viewer(browser)
         directory_navigation(browser)
         for mode in ['native', 'poll']:
             exercise(browser, mode)

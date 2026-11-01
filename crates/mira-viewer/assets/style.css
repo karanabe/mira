@@ -281,8 +281,33 @@ article a:hover { text-decoration-thickness: 2px; }
 pre { background: var(--code); border: 1px solid var(--line); padding: 20px 22px; border-radius: 9px; overflow: auto; line-height: 1.75; letter-spacing: 0; white-space: pre; font-size: 14px; margin: 1.5em 0; tab-size: 4; }
 code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; background: var(--code); padding: 3px 5px; border-radius: 4px; font-size: .86em; letter-spacing: 0; }
 pre code { padding: 0; background: none; font-size: inherit; }
-.mermaid-diagram { margin: 1.5em 0; padding: 22px 12px; border: 1px solid var(--line); border-radius: 9px; overflow: auto; text-align: center; }
-.mermaid-diagram svg { display: block; max-width: 100%; height: auto; margin: auto; }
+.mermaid-diagram { margin: 1.5em 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--paper); }
+.diagram-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.diagram-label { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; line-height: 1.5; }
+.diagram-label::before { content: ""; width: 22px; height: 12px; border: 1px solid var(--accent); border-radius: 50%; transform: rotate(-30deg); background: radial-gradient(circle, var(--accent) 0 4px, transparent 4.5px); }
+.diagram-expand { min-height: 32px; padding: 4px 10px; border-color: transparent; color: var(--accent); background: transparent; font-size: 12px; }
+.diagram-expand::after { content: "↗"; font-size: 16px; }
+.diagram-preview, #diagram-viewport {
+  overflow: auto;
+  overscroll-behavior: contain;
+  background-color: var(--paper);
+  background-image: radial-gradient(circle, var(--line) .8px, transparent 1px), radial-gradient(ellipse at top left, var(--accent-soft), transparent 65%);
+  background-size: 32px 32px, 100% 100%;
+  scrollbar-color: var(--line) transparent;
+}
+.diagram-preview { padding: 24px; cursor: zoom-in; }
+.diagram-preview:focus-visible, #diagram-viewport:focus-visible { outline-offset: -3px; }
+.diagram-preview > svg, #diagram-canvas > svg, .diagram-placeholder { display: block; max-width: none; margin: auto; flex: none; }
+#diagram-dialog { width: calc(100vw - 48px); max-width: 1600px; height: calc(100dvh - 48px); max-height: 1100px; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
+#diagram-dialog[open] { display: flex; flex-direction: column; }
+#diagram-dialog::backdrop { background: #100c20b8; backdrop-filter: blur(4px); }
+#diagram-dialog .diagram-toolbar { flex-shrink: 0; }
+.diagram-controls { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.diagram-controls button { min-width: 40px; }
+#diagram-zoom { min-width: 52px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+#diagram-viewport { flex: 1; min-height: 0; }
+#diagram-canvas { display: flex; width: max-content; min-width: 100%; min-height: 100%; padding: 24px; }
+#diagram-help { flex-shrink: 0; margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); text-align: center; font-size: 12px; color: var(--muted); }
 .mermaid-render-host { position: fixed; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
 .mermaid-error { margin: 1.5em 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .mermaid-error > p { margin: 0; padding: 10px 20px; color: var(--error); font-size: 13px; font-weight: 600; }
@@ -375,6 +400,9 @@ mark.search-hit-current { background: var(--search-current); outline: 2px solid 
   th, td { padding: 10px 12px; }
   .document-state { padding: 30px 0; }
   #notice { bottom: 16px; right: 16px; max-width: calc(100vw - 32px); }
+  #diagram-dialog { width: calc(100vw - 16px); height: calc(100dvh - 16px); max-width: none; max-height: none; border-radius: 12px; }
+  #diagram-dialog button, .diagram-expand { min-height: 44px; }
+  #diagram-help { font-size: 11px; }
 }
 @media (max-width: 520px) {
   .brand span { display: none; }
@@ -399,7 +427,7 @@ mark.search-hit-current { background: var(--search-current); outline: 2px solid 
 }
 @media print {
   :root { color-scheme: light; --paper: #fff; --text: #000; --muted: #444; --line: #ddd; --code: #f4f4f4; --bg: #f8f8f8; --accent: #60369c; }
-  .app-header, #sidebar, #sidebar-backdrop, .document-toolbar, #contents, #notice, .skip-link { display: none !important; }
+  .app-header, #sidebar, #sidebar-backdrop, .document-toolbar, #contents, #notice, .skip-link, #diagram-dialog, .diagram-toolbar { display: none !important; }
   .workspace { display: block; height: auto; }
   main { overflow: visible; }
   .reading-surface { display: block !important; padding: 0 !important; }
@@ -407,4 +435,7 @@ mark.search-hit-current { background: var(--search-current); outline: 2px solid 
   article h1, article h2, article h3 { break-after: avoid; }
   pre { white-space: pre-wrap; }
   .table-scroll { overflow: visible; }
+  .mermaid-diagram { break-inside: avoid; }
+  .diagram-preview { overflow: visible; background: none; padding: 12px; }
+  .diagram-preview > svg { max-width: 100% !important; height: auto !important; }
 }

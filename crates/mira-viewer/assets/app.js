@@ -27,6 +27,10 @@ function applyTheme(dark) {
 }
 function configureMermaid() {
   if (!mermaidRenderer) return;
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const styles = getComputedStyle(document.documentElement);
+  const color = name => styles.getPropertyValue(name).trim();
+  const text = color('--text'), paper = color('--paper'), accent = color('--accent');
   mermaidRenderer.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -35,8 +39,42 @@ function configureMermaid() {
     maxTextSize: 50000,
     maxEdges: 500,
     htmlLabels: false,
-    theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
-    fontFamily: getComputedStyle(document.documentElement).fontFamily
+    theme: 'base',
+    fontFamily: styles.fontFamily,
+    themeVariables: {
+      darkMode: dark,
+      fontSize: '16px',
+      background: paper,
+      primaryColor: color('--accent-soft'),
+      primaryTextColor: text,
+      primaryBorderColor: accent,
+      secondaryColor: dark ? '#253d50' : '#e7f1fa',
+      secondaryTextColor: text,
+      secondaryBorderColor: dark ? '#8ebcda' : '#537d9c',
+      tertiaryColor: dark ? '#413821' : '#fbf2d9',
+      tertiaryTextColor: text,
+      tertiaryBorderColor: dark ? '#d7bc7e' : '#92763e',
+      lineColor: color('--muted'),
+      textColor: text,
+      mainBkg: color('--accent-soft'),
+      nodeBorder: accent,
+      clusterBkg: color('--bg'),
+      clusterBorder: color('--line'),
+      edgeLabelBackground: paper,
+      actorBkg: color('--accent-soft'),
+      actorBorder: accent,
+      actorTextColor: text,
+      actorLineColor: color('--muted'),
+      signalColor: color('--muted'),
+      signalTextColor: text,
+      labelBoxBkgColor: paper,
+      labelBoxBorderColor: color('--line'),
+      labelTextColor: text,
+      loopTextColor: text,
+      noteBkgColor: dark ? '#413821' : '#fbf2d9',
+      noteTextColor: text,
+      noteBorderColor: dark ? '#d7bc7e' : '#92763e'
+    }
   });
 }
 applyTheme(themePreference ? themePreference === 'dark' : systemDark.matches);
@@ -325,7 +363,7 @@ function scheduleActiveHeading() {
   if (!activeHeadingFrame) activeHeadingFrame = requestAnimationFrame(updateActiveHeading);
 }
 function updateScrollRegions() {
-  for (const region of $('document').querySelectorAll('pre, .table-scroll, .mermaid-diagram')) {
+  for (const region of $('document').querySelectorAll('pre, .table-scroll, .diagram-preview')) {
     if (region.scrollWidth > region.clientWidth || region.scrollHeight > region.clientHeight) {
       region.tabIndex = 0;
       region.setAttribute('role', 'group');
@@ -341,6 +379,84 @@ function updateScrollRegions() {
 new ResizeObserver(() => { updateScrollRegions(); scheduleActiveHeading(); }).observe($('document'));
 reader.addEventListener('scroll', scheduleActiveHeading, { passive: true });
 window.addEventListener('resize', scheduleActiveHeading);
+const diagramDialog = $('diagram-dialog');
+let expandedDiagram = null;
+function sizeDiagram(svg, width, height) {
+  svg.style.width = width + 'px';
+  svg.style.height = height + 'px';
+  svg.style.maxWidth = 'none';
+}
+function zoomDiagram(scale, fit = false) {
+  if (!expandedDiagram) return;
+  const state = expandedDiagram, viewport = $('diagram-viewport');
+  const bounds = viewport.getBoundingClientRect(), before = state.svg.getBoundingClientRect();
+  const centerX = bounds.left + viewport.clientWidth / 2, centerY = bounds.top + viewport.clientHeight / 2;
+  const x = (centerX - before.left) / before.width, y = (centerY - before.top) / before.height;
+  state.scale = Math.max(fit ? Number.EPSILON : .01, Math.min(4, scale));
+  state.fit = fit;
+  sizeDiagram(state.svg, state.width * state.scale, state.height * state.scale);
+  const after = state.svg.getBoundingClientRect();
+  viewport.scrollLeft += after.left + x * after.width - centerX;
+  viewport.scrollTop += after.top + y * after.height - centerY;
+  $('diagram-zoom').textContent = Math.round(state.scale * 100) + '%';
+  $('diagram-zoom-out').disabled = state.scale <= .01;
+  $('diagram-zoom-in').disabled = state.scale >= 4;
+  $('diagram-fit').setAttribute('aria-pressed', String(fit));
+}
+function fitDiagram() {
+  if (!expandedDiagram) return;
+  const viewport = $('diagram-viewport');
+  zoomDiagram(Math.min(1, (viewport.clientWidth - 48) / expandedDiagram.width, (viewport.clientHeight - 48) / expandedDiagram.height), true);
+  viewport.scrollTo(0, 0);
+}
+function closeDiagram() {
+  if (!expandedDiagram) return;
+  const { svg, width, height, placeholder, trigger } = expandedDiagram;
+  expandedDiagram = null;
+  sizeDiagram(svg, width, height);
+  placeholder.replaceWith(svg);
+  diagramDialog.close();
+  if (trigger.isConnected) trigger.focus({ preventScroll: true });
+}
+function openDiagram(svg, trigger, width, height) {
+  if (expandedDiagram) return;
+  // Move the SVG so its IDs, labels and marker references remain unique.
+  const placeholder = document.createElement('div');
+  placeholder.className = 'diagram-placeholder';
+  placeholder.style.width = width + 'px';
+  placeholder.style.height = height + 'px';
+  svg.replaceWith(placeholder);
+  $('diagram-canvas').append(svg);
+  expandedDiagram = { svg, trigger, placeholder, width, height, scale: 1, fit: false };
+  trigger.focus({ preventScroll: true });
+  diagramDialog.showModal();
+  zoomDiagram(1);
+  $('diagram-viewport').scrollTo(0, 0);
+}
+$('diagram-close').addEventListener('click', closeDiagram);
+diagramDialog.addEventListener('cancel', event => { event.preventDefault(); closeDiagram(); });
+diagramDialog.addEventListener('keydown', event => {
+  if (event.key === 'Tab') {
+    const controls = [...diagramDialog.querySelectorAll('button:not(:disabled), [tabindex="0"]')];
+    if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1).focus(); }
+    else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus(); }
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomDiagram(expandedDiagram.scale * 1.25); }
+  if (event.key === '-') { event.preventDefault(); zoomDiagram(expandedDiagram.scale / 1.25); }
+  if (event.key === '0') { event.preventDefault(); zoomDiagram(1); }
+});
+diagramDialog.addEventListener('click', event => {
+  const rect = diagramDialog.getBoundingClientRect();
+  if (event.target === diagramDialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) closeDiagram();
+});
+$('diagram-zoom-in').addEventListener('click', () => zoomDiagram(expandedDiagram.scale * 1.25));
+$('diagram-zoom-out').addEventListener('click', () => zoomDiagram(expandedDiagram.scale / 1.25));
+$('diagram-reset').addEventListener('click', () => zoomDiagram(1));
+$('diagram-fit').addEventListener('click', fitDiagram);
+new ResizeObserver(() => { if (expandedDiagram?.fit) fitDiagram(); }).observe($('diagram-viewport'));
+window.addEventListener('beforeprint', closeDiagram);
 function showMermaidError(sourceNode, message) {
   sourceNode.removeAttribute('data-mermaid-diagram');
   const failure = document.createElement('div');
@@ -374,11 +490,35 @@ async function renderMermaidDiagrams(root, ownerRequestId) {
       diagram.className = 'mermaid-diagram';
       // Mermaid's strict mode sanitizes this generated SVG. CSP still blocks
       // scripts, external images, connections, frames and objects.
-      diagram.innerHTML = svg;
-      const svgNode = diagram.querySelector('svg');
+      const preview = document.createElement('div');
+      preview.className = 'diagram-preview';
+      preview.innerHTML = svg;
+      const svgNode = preview.querySelector('svg');
       if (svgNode && !svgNode.hasAttribute('aria-label') && !svgNode.hasAttribute('aria-labelledby')) {
         svgNode.setAttribute('aria-label', 'Mermaid diagram');
       }
+      const viewBox = svgNode.viewBox.baseVal;
+      const width = viewBox.width || svgNode.width.baseVal.value || 640;
+      const height = viewBox.height || svgNode.height.baseVal.value || 360;
+      sizeDiagram(svgNode, width, height);
+      const toolbar = document.createElement('div');
+      toolbar.className = 'diagram-toolbar';
+      const label = document.createElement('span');
+      label.className = 'diagram-label';
+      label.textContent = 'Diagram';
+      const expand = document.createElement('button');
+      expand.type = 'button';
+      expand.className = 'diagram-expand';
+      expand.textContent = 'Expand';
+      expand.setAttribute('aria-label', 'Expand diagram');
+      expand.setAttribute('aria-haspopup', 'dialog');
+      expand.setAttribute('aria-controls', 'diagram-dialog');
+      expand.addEventListener('click', () => openDiagram(svgNode, expand, width, height));
+      preview.addEventListener('click', event => {
+        if (!event.target.closest('a') && !getSelection()?.toString()) openDiagram(svgNode, expand, width, height);
+      });
+      toolbar.append(label, expand);
+      diagram.append(toolbar, preview);
       sourceNode.replaceWith(diagram);
     } catch {
       if (ownerRequestId !== requestId || !sourceNode.isConnected) return;
@@ -401,6 +541,7 @@ function documentState(title, message) {
   textSearchQuery = null; runTextSearch(0, false);
 }
 async function show(path, { anchor = '', preserve = false, historyMode = 'push', scroll = null, focus = false } = {}) {
+  if (expandedDiagram) { closeDiagram(); reader.focus({ preventScroll: true }); }
   const id = ++requestId;
   const saved = preserve ? position() : null;
   if (path) recordHistory(path, anchor, historyMode);
@@ -537,6 +678,7 @@ window.addEventListener('popstate', event => {
   show(path, { anchor: locationAnchor(), historyMode: 'none', scroll });
 });
 document.addEventListener('keydown', event => {
+  if (diagramDialog.open) return;
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
     event.preventDefault(); setSidebar(true, true); $('filter').select(); return;
   }
