@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "markdown-ratatui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "markdown-model",
  "ratatui",
@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "mira-viewer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cap-std",

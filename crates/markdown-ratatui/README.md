@@ -11,7 +11,7 @@ access files or networks, start an async runtime, or terminate a process.
 
 ## Status and installation
 
-The API is version 0.1 and follows Cargo SemVer conventions. Types re-exported
+The API is version 0.2 and follows Cargo SemVer conventions. Types re-exported
 from `markdown-model` and types from `ratatui-core` are intentional parts of
 the public contract.
 
@@ -26,7 +26,7 @@ After a crates.io release:
 
 ```toml
 [dependencies]
-markdown-ratatui = "0.1"
+markdown-ratatui = "0.2"
 ```
 
 No crates.io release is implied by this documentation; release preparation
@@ -216,8 +216,9 @@ Labels wrap by grapheme display width; Mermaid colors are ignored.
 [`Theme::diagram`](https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.Theme.html#structfield.diagram)
 styles diagram labels and lines independently of `Theme::code`. Its default
 is magenta; ordinary code remains yellow. Changing the diagram style invalidates
-the cached layout like any other theme change. Callers constructing every
-`Theme` field explicitly must include `diagram`, or use `..Theme::default()`.
+the cached layout like any other theme change. When upgrading from 0.1 to 0.2,
+callers constructing every `Theme` field explicitly must include `diagram`,
+or use `..Theme::default()`.
 
 Other diagram types and unsupported syntax (such as subgraphs, nested states,
 or other sequence control blocks) retain their source with an explanation, as
