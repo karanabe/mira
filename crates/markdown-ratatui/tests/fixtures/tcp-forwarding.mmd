@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant U as 操作者のアプリ/OS
+    participant G as TUN + gVisor
+    participant P as proxy HandlePacket
+    participant A as agent HandleConn
+    participant T as 接続先サービス
+    U->>G: 宛先IP:portへのSYN
+    G->>P: TCP ForwarderRequestをキュー経由で渡す
+    P->>A: 新ストリーム + ConnectRequest(TCP, IP, port)
+    A->>T: DialContextによるTCP接続（上限5秒）
+    alt agent側の接続成立
+        T-->>A: TCP接続成立
+        A-->>P: Established=true
+        P->>G: CreateEndpoint / gonet.NewTCPConn
+        G-->>U: ローカル側TCPハンドシェイク
+        U->>G: アプリケーションデータ
+        G->>P: net.Connとして読み出す
+        P->>A: 同じストリームで生のバイト列
+        A->>T: ソケットへ書込
+        T-->>U: 同じ中継経路で応答
+    else 拒否・reset等のOSエラー
+        A-->>P: Established=false, Reset=true
+        P->>G: ForwarderRequest.Complete(true)
+        G-->>U: RST
+    else timeoutなど応答確認できない失敗
+        A-->>P: Established=false, Reset=false
+        P->>G: ForwarderRequest.Complete(false)
+        Note over G,U: SYN-ACK/RSTを積極的に返さず破棄
+    end

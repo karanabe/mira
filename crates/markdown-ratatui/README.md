@@ -184,6 +184,7 @@ let mut markdown = MarkdownView::new("```text\na very long line\n```")?;
 markdown.set_options(LayoutOptions {
     theme: Theme {
         heading: Style::default().fg(Color::Magenta),
+        diagram: Style::default().fg(Color::Green),
         ..Theme::default()
     },
     code: CodePolicy::Clip,
@@ -197,6 +198,36 @@ assert_eq!(markdown.prepare(20)?.width(), 20);
 [`sanitize_terminal_text`] removes control characters, preserves line feeds,
 and expands tabs. Layout applies it automatically to model text; hosts can use
 it for untrusted titles and status strings rendered outside the widget.
+
+### Mermaid fences
+
+The private `mermaid` module converts fenced `mermaid` blocks during layout,
+so diagrams share the normal width cache, quote/list indentation, and row
+budget. It supports flowcharts (`graph` / `flowchart`), sequence diagrams, and
+flat state diagrams. Flowcharts and states render one ASCII connection strip
+per edge, using repeated node IDs to retain branches and cycles. Node shapes
+normalize to boxes. Sequence diagrams use participant lifelines or message
+strips when narrow; notes and activation changes remain ordered annotations.
+`alt` / multiple `else` / `end`, `opt`, and `loop` blocks retain their conditions,
+order, and nesting in ASCII frames. Nested frames reserve fixed gutters so
+participant lifelines stay aligned across branches.
+Labels wrap by grapheme display width; Mermaid colors are ignored.
+
+[`Theme::diagram`](https://docs.rs/markdown-ratatui/latest/markdown_ratatui/struct.Theme.html#structfield.diagram)
+styles diagram labels and lines independently of `Theme::code`. Its default
+is magenta; ordinary code remains yellow. Changing the diagram style invalidates
+the cached layout like any other theme change. Callers constructing every
+`Theme` field explicitly must include `diagram`, or use `..Theme::default()`.
+
+Other diagram types and unsupported syntax (such as subgraphs, nested states,
+or other sequence control blocks) retain their source with an explanation, as
+do malformed diagrams and areas with fewer than eight cells after indentation
+and frame gutters. Missing or unmatched `end` and `else` outside `alt` reject
+the entire diagram. Conversion accepts at most 64 KiB of source, 128 nodes,
+512 connections, 16 nested sequence blocks, and 256 KiB of expanded labels
+before falling back to source. The normal [`LineLimit`] still applies to both
+diagrams and fallback text. No extra crate, terminal backend, JavaScript
+runtime, or I/O is required.
 
 ## Complete example
 

@@ -134,13 +134,117 @@ fn shrink_clamps_scroll_and_control_bytes_never_reach_buffer() {
 }
 
 #[test]
-fn mermaid_fences_stay_readable_in_terminal_layout() {
+fn mermaid_fences_render_connected_ascii_boxes() {
     let doc = Document::parse("```mermaid\nflowchart LR\n  Markdown --> Mira\n```").unwrap();
     let text = Layout::new(&doc, 40, &LayoutOptions::default())
         .unwrap()
         .plain_lines()
         .join("\n");
-    assert!(text.contains("┌ mermaid"));
-    assert!(text.contains("flowchart LR"));
-    assert!(text.contains("Markdown --> Mira"));
+    assert!(text.contains("+----------+"));
+    assert!(text.contains("| Markdown | --> | Mira |"), "{text}");
+    assert!(!text.contains("flowchart LR"));
+}
+
+#[test]
+fn mermaid_fallback_and_nested_layout_keep_source_and_limits() {
+    let mut view = MarkdownView::new("> ```mermaid\n> graph TD\n> A[日本語] --> B[Done]\n> ```\n\n```mermaid\npie\n\"One\": 1\n```\n\n# After\n\n[next](next.md)").unwrap();
+    for width in [0, 1, 8, 20, 60] {
+        let layout = view.prepare(width).unwrap();
+        assert!(
+            layout
+                .plain_lines()
+                .iter()
+                .all(|line| line.width() <= usize::from(width))
+        );
+    }
+    let layout = view.prepare(60).unwrap();
+    let text = layout.plain_lines().join("\n");
+    assert!(text.contains("│ | A: 日本語 |"), "{text}");
+    assert!(text.contains("Mermaid source (unsupported diagram type)"));
+    assert!(text.contains("\"One\": 1"));
+    assert_eq!(layout.headings()[0].heading_id().as_str(), "after");
+    assert_eq!(layout.links().len(), 1);
+    view.set_options(LayoutOptions {
+        line_limit: LineLimit::new(3).unwrap(),
+        ..LayoutOptions::default()
+    });
+    assert!(view.prepare(60).is_err());
+}
+
+#[test]
+fn sequence_alternatives_render_in_buffers_with_a_separate_configurable_color() {
+    use markdown_ratatui::Theme;
+    use ratatui_core::style::{Color, Modifier, Style};
+    let source = format!(
+        "# Heading\n\n```text\nOrdinary code\n```\n\n```mermaid\n{}```\n\nAfter diagram",
+        include_str!("fixtures/tcp-forwarding.mmd")
+    );
+    let mut view = MarkdownView::new(&source).unwrap();
+    let defaults = Theme::default();
+    assert_eq!(defaults.diagram.fg, Some(Color::Magenta));
+    assert_ne!(defaults.diagram.fg, defaults.code.fg);
+    assert_ne!(defaults.diagram.fg, defaults.heading.fg);
+    assert_ne!(defaults.diagram.fg, defaults.link.fg);
+    for style in [
+        defaults.diagram,
+        Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD),
+    ] {
+        view.set_options(LayoutOptions {
+            theme: Theme {
+                diagram: style,
+                ..Theme::default()
+            },
+            ..LayoutOptions::default()
+        });
+        for width in [40, 116, 180] {
+            let layout = view.prepare(width).unwrap();
+            let lines = layout.plain_lines();
+            let text = lines.join("\n");
+            assert!(!text.contains("Mermaid source"), "{text}");
+            let area = Rect::new(0, 0, width, layout.line_count() as u16);
+            let mut buffer = Buffer::empty(area);
+            layout
+                .widget()
+                .render(area, &mut buffer, &mut ViewState::default());
+            let code_row = lines
+                .iter()
+                .position(|line| line.contains("Ordinary code"))
+                .unwrap();
+            assert_eq!(buffer[(2, code_row as u16)].fg, Color::Yellow);
+            for marker in ["+-alt ", "+-else ", "+-end alt"] {
+                let row = lines
+                    .iter()
+                    .position(|line| line.starts_with(marker))
+                    .unwrap();
+                assert_eq!(buffer[(0, row as u16)].fg, style.fg.unwrap());
+                assert_eq!(buffer[(2, row as u16)].fg, style.fg.unwrap());
+                assert_eq!(
+                    buffer[(2, row as u16)].modifier.contains(Modifier::BOLD),
+                    style.add_modifier.contains(Modifier::BOLD)
+                );
+            }
+            if width == 116 {
+                let row = lines
+                    .iter()
+                    .position(|line| line.contains("Established=false, Reset=false"))
+                    .unwrap();
+                assert_eq!(buffer[(2, row as u16)].fg, style.fg.unwrap());
+                assert!(text.contains("SYN-ACK/RSTを積極的に返さず破棄"));
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_sequence_fragments_preserve_the_entire_source() {
+    let mut view = MarkdownView::new(
+        "```mermaid\nsequenceDiagram\nA->>B: before\nalt missing end\nA-->>B: after\n```\n",
+    )
+    .unwrap();
+    let text = view.prepare(100).unwrap().plain_lines().join("\n");
+    assert!(text.contains("unclosed sequence block (missing end)"));
+    assert!(text.contains("A->>B: before"));
+    assert!(text.contains("A-->>B: after"));
 }

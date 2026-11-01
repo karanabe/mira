@@ -22,6 +22,8 @@ pub struct Theme {
     pub link: Style,
     /// Code and inline code.
     pub code: Style,
+    /// Rendered Mermaid diagrams, independent of ordinary code blocks.
+    pub diagram: Style,
     /// Quote/list prefixes and table separators.
     pub muted: Style,
     /// Applied to the selected link by the widget.
@@ -38,6 +40,7 @@ impl Default for Theme {
                 .fg(Color::Blue)
                 .add_modifier(Modifier::UNDERLINED),
             code: Style::default().fg(Color::Yellow),
+            diagram: Style::default().fg(Color::Magenta),
             muted: Style::default().fg(Color::DarkGray),
             selected: Style::default().bg(Color::Blue).fg(Color::White),
         }
@@ -515,6 +518,29 @@ impl Builder<'_> {
                 }
                 BlockKind::Code { kind, text } => {
                     let info = kind.info().unwrap_or_default();
+                    if info.split_whitespace().next() == Some("mermaid") {
+                        let width = usize::from(self.layout.width).saturating_sub(prefix.width());
+                        match crate::mermaid::render(text, width) {
+                            Ok(lines) => {
+                                for line in lines {
+                                    self.text(
+                                        vec![run(line, theme.diagram)],
+                                        prefix,
+                                        prefix,
+                                        true,
+                                    )?;
+                                }
+                                self.push(Vec::new())?;
+                                continue;
+                            }
+                            Err(reason) => self.text(
+                                vec![run(format!("Mermaid source ({reason})"), theme.muted)],
+                                prefix,
+                                prefix,
+                                false,
+                            )?,
+                        }
+                    }
                     self.text(
                         vec![run(
                             format!("┌ {}", sanitize_terminal_text(info)),

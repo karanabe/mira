@@ -56,8 +56,28 @@ Run `mira --help` for every option and accepted value.
 Mira supports CommonMark plus tables, task lists, and strikethrough. Raw HTML
 is displayed as text. Web mode displays supported local raster images and
 renders fenced `mermaid` blocks; the TUI displays image alternative text and
-Mermaid source. The bundled Mermaid 11.17.2 distribution retains its upstream
+ASCII Mermaid diagrams. The bundled Mermaid 11.17.2 distribution retains its
+upstream
 <a href="crates/mira-viewer/assets/vendor/mermaid/LICENSE">MIT license</a>.
+
+Terminal diagrams support `graph` / `flowchart`, `sequenceDiagram`, and flat
+`stateDiagram` / `stateDiagram-v2` diagrams. Flowcharts and states show labeled
+boxes connected by ASCII arrows, one connection per strip; repeated node IDs
+identify branches and cycles. Direction, edge labels, chains, isolated nodes,
+and Unicode labels are retained; node shapes normalize to boxes and color
+styles are ignored. Sequence diagrams show participants and lifelines with
+ordered messages, notes, and activation annotations; narrow terminals use
+one message per strip. Wide labels wrap inside boxes without breaking arrows.
+Sequence `alt` / multiple `else` / `end` branches, `opt`, and `loop` blocks
+render as labeled ASCII frames, including nested blocks. Diagram text and
+lines use magenta, distinct from ordinary code blocks' yellow.
+
+Unsupported syntax (including other diagram types, subgraphs, nested states,
+and other sequence control blocks), malformed diagrams, resource limits, or
+insufficient width for the diagram and its frames show a reason and the
+original Mermaid source.
+Conversion is local to `markdown-ratatui`'s private `mermaid` module and runs
+without JavaScript, subprocesses, or network access.
 
 ## Local security boundary
 

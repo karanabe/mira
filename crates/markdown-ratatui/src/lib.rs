@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 
 mod layout;
+mod mermaid;
 mod text;
 mod widget;
 
