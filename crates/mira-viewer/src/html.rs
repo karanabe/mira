@@ -80,11 +80,8 @@ impl Html<'_> {
                 }
                 BlockKind::Code { kind, text } => {
                     let info = kind.info().unwrap_or_default();
-                    if info
-                        .split_whitespace()
-                        .next()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
-                    {
+                    let language = info.split_whitespace().next().unwrap_or_default();
+                    if language.eq_ignore_ascii_case("mermaid") {
                         let _ = writeln!(
                             self.out,
                             "<pre class=\"mermaid-source\" data-mermaid-diagram><code data-language=\"{}\">{}</code></pre>",
@@ -95,7 +92,7 @@ impl Html<'_> {
                         let _ = writeln!(
                             self.out,
                             "<pre><code data-language=\"{}\">{}</code></pre>",
-                            escape(info),
+                            escape(language),
                             escape(text)
                         );
                     }

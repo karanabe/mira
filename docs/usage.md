@@ -91,6 +91,10 @@ Headings use an underline or a level marker, and wrapped list items line up
 under their first word. Long table cells wrap within columns. When there
 is too little room, each row becomes a list of labeled values.
 
+In the browser, code blocks show the language given in the opening fence.
+Wide code blocks and tables scroll horizontally within the document. Use
+Tab to focus a scrollable block and the arrow keys to move within it.
+
 Terminal diagrams support `graph` / `flowchart`, `sequenceDiagram`, and flat
 `stateDiagram` / `stateDiagram-v2` diagrams. Flowcharts and states show labeled
 boxes connected by ASCII arrows, one connection per strip; repeated node IDs

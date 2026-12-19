@@ -219,6 +219,43 @@ def exercise(browser, mode):
             page.close()
         print(mode + ': notifications disabled while reload continues passed')
 
+def markdown_typography(browser):
+    with tempfile.TemporaryDirectory() as temp:
+        root = pathlib.Path(temp)
+        (root / 'README.md').write_text(
+            '# 手順\n\n- [x] ' + 'この項目には長い説明があります。' * 5
+            + '\n- [ ] 次の項目\n\n'
+            + '| プラン | 説明 | 料金 |\n| --- | --- | ---: |\n'
+            + '| 標準 | ' + '設定をチームで共有できます。' * 5 + ' | 2,000 |\n\n'
+            + '```rust title="example"\nlet n = 1;\n```\n'
+        )
+        with server(root) as url:
+            page = browser.new_page(viewport={'width': 390, 'height': 844}, color_scheme='dark')
+            page.goto(url)
+            tasks = page.get_by_role('checkbox', name='Task')
+            expect(tasks).to_have_count(2)
+            expect(tasks.first).to_be_checked()
+            expect(tasks.first).to_be_disabled()
+            expect(tasks.last).not_to_be_checked()
+            label = page.locator('#document li > p').first
+            label_box = label.bounding_box()
+            checkbox = tasks.first.bounding_box()
+            assert label_box['height'] > 2 * checkbox['height']
+            assert label_box['x'] > checkbox['x'] + checkbox['width']
+            assert label_box['y'] <= checkbox['y'] < label_box['y'] + 2 * checkbox['height']
+            # Prices stay together alongside a long wrapping description.
+            price = page.get_by_role('cell', name='2,000')
+            assert price.evaluate('''cell => {
+                const range = document.createRange();
+                range.selectNodeContents(cell);
+                return range.getClientRects().length === 1;
+            }''')
+            code = page.locator('#document pre code')
+            assert code.evaluate("e => getComputedStyle(e, '::before').content") == '"rust"'
+            assert code.text_content() == 'let n = 1;\n'
+            assert page.locator('#reader').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+            page.close()
+
 def reading_interface(browser):
     """Exercise the reading layout and keyboard/touch navigation independently of watchers."""
     with tempfile.TemporaryDirectory() as temp:
@@ -604,6 +641,7 @@ def directory_navigation(browser):
 if __name__ == '__main__':
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
+        markdown_typography(browser)
         reading_interface(browser)
         diagram_viewer(browser)
         directory_navigation(browser)
