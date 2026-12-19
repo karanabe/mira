@@ -1,0 +1,50 @@
+/* Project hue in degrees. Try 226 blue, 258 violet, 330 pink, 160 green, or 28 orange. */
+:root {
+	--project-accent-hue: 226;
+	--sl-color-accent-low: hsl(var(--project-accent-hue) 46% 23%);
+	--sl-color-accent: hsl(var(--project-accent-hue) 100% 76%);
+	--sl-color-accent-high: hsl(var(--project-accent-hue) 100% 85%);
+	--project-accent-soft: hsl(var(--project-accent-hue) 96% 73% / 13%);
+	--project-accent-border: hsl(var(--project-accent-hue) 90% 74% / 38%);
+
+	--sl-color-white: #f2f6ff;
+	--sl-color-gray-2: #c4cede;
+	--sl-color-gray-3: #a1afc6;
+	--sl-color-gray-4: #8592aa;
+	--sl-color-gray-5: #314057;
+	--sl-color-gray-6: #19263c;
+	--sl-color-black: #0d1627;
+	--sl-color-bg-nav: rgb(13 22 39 / 96%);
+	--sl-color-bg-sidebar: #111c30;
+	--sl-color-hairline-shade: #28364c;
+	--sl-color-hairline: #25334a;
+	--sl-color-hairline-light: #2e3d55;
+	--project-sky: #0c162a;
+	--project-landscape: url('../assets/ridge-night.png');
+}
+
+:root[data-theme='light'] {
+	--sl-color-accent-high: hsl(var(--project-accent-hue) 74% 40%);
+	--sl-color-accent: hsl(var(--project-accent-hue) 78% 51%);
+	--sl-color-accent-low: hsl(var(--project-accent-hue) 88% 95%);
+	--project-accent-soft: hsl(var(--project-accent-hue) 84% 52% / 8%);
+	--project-accent-border: hsl(var(--project-accent-hue) 72% 48% / 34%);
+
+	--sl-color-white: #101d35;
+	--sl-color-gray-1: #192942;
+	--sl-color-gray-2: #33435c;
+	--sl-color-gray-3: #52637b;
+	--sl-color-gray-4: #69788d;
+	--sl-color-gray-5: #d4deec;
+	--sl-color-gray-6: #eff4fa;
+	--sl-color-gray-7: #f6f9fc;
+	--sl-color-black: #fff;
+	--sl-color-bg-nav: rgb(255 255 255 / 96%);
+	--sl-color-bg-sidebar: #f8fafd;
+	--sl-color-bg-inline-code: #f2f6fa;
+	--sl-color-hairline-shade: #dee6ef;
+	--sl-color-hairline: #e5ebf4;
+	--sl-color-hairline-light: #dae3ee;
+	--project-sky: #f7fbff;
+	--project-landscape: url('../assets/ridge-day.png');
+}

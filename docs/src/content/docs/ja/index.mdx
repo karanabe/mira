@@ -1,0 +1,47 @@
+---
+title: ターミナルとブラウザで使える Markdown ビューア
+description: Mira で手元の Markdown ファイルを開き、リンクをたどりながら、保存した変更を確認できます。
+template: splash
+hero:
+  title: Markdown を<span>手元で読む。</span>
+  tagline: ターミナルやブラウザでメモを検索。保存した変更もすぐに反映されます。
+  actions:
+    - text: はじめる
+      link: /ja/guides/getting-started/
+      icon: right-arrow
+    - text: 起動オプション
+      link: /ja/reference/cli/
+      icon: open-book
+      variant: secondary
+---
+
+import SectionLink from '../../../components/SectionLink.astro';
+
+<nav class="landing-links not-content" aria-label="Mira の使い方">
+  <SectionLink icon="terminal" title="ターミナル" href="/ja/guides/terminal/">
+    キーボードでファイルを切り替え、フォルダ全体から本文を検索します。
+  </SectionLink>
+  <SectionLink icon="guide" title="ブラウザ" href="/ja/guides/browser/">
+    目次から見出しに移動し、横長の表や大きな図を広げて読みます。
+  </SectionLink>
+  <SectionLink icon="notes" title="Markdown と図表" href="/ja/reference/markdown/">
+    画像、表、Mermaid の図がそれぞれの画面でどう見えるかを確認できます。
+  </SectionLink>
+</nav>
+
+<section class="landing-setup">
+  <div>
+    ## Mira を試す
+
+    Git と Rust 1.98 以降を使ってインストールします。サンプルの登山計画を開いて、持ち物リストへのリンクをたどってみましょう。
+
+    [サンプルの操作手順を見る](/ja/guides/getting-started/)
+  </div>
+
+  ```sh title="ターミナル"
+  git clone https://github.com/karanabe/mira.git
+  cd mira
+  cargo install --path crates/mira-viewer --locked
+  mira --root docs/example
+  ```
+</section>

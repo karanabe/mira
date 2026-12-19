@@ -34,7 +34,7 @@ mira --ui web --open
 
 ## Learn more
 
-- [Usage guide](docs/usage.md): keyboard shortcuts, search, and diagram support
+- [Usage guides](docs/README.md) in English and Japanese, with a hands-on example
 - [Contributing](CONTRIBUTING.md): development and tests
 - Reusable libraries: [markdown-model](crates/markdown-model/README.md) and
   [markdown-ratatui](crates/markdown-ratatui/README.md)

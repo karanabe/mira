@@ -1,0 +1,47 @@
+---
+title: Markdown viewer for the terminal and browser
+description: Open a folder of local Markdown files with Mira, follow links, and see changes as you save.
+template: splash
+hero:
+  title: Read local <span>Markdown.</span>
+  tagline: Open a folder in your terminal or browser. Follow links, search your notes, and see changes as you save.
+  actions:
+    - text: Get started
+      link: /guides/getting-started/
+      icon: right-arrow
+    - text: CLI options
+      link: /reference/cli/
+      icon: open-book
+      variant: secondary
+---
+
+import SectionLink from '../../components/SectionLink.astro';
+
+<nav class="landing-links not-content" aria-label="Explore Mira">
+  <SectionLink icon="terminal" title="Terminal" href="/guides/terminal/">
+    Jump between files and search an entire folder from the keyboard.
+  </SectionLink>
+  <SectionLink icon="guide" title="Browser" href="/guides/browser/">
+    Navigate by heading, widen tables, and zoom in on diagrams.
+  </SectionLink>
+  <SectionLink icon="notes" title="Markdown & diagrams" href="/reference/markdown/">
+    Compare how the two views display images, tables, and Mermaid.
+  </SectionLink>
+</nav>
+
+<section class="landing-setup">
+  <div>
+    ## Try Mira
+
+    Install from source with Git and Rust 1.98 or later. Open the sample hike plan and follow the packing list link.
+
+    [Walk through the example](/guides/getting-started/)
+  </div>
+
+  ```sh title="Terminal"
+  git clone https://github.com/karanabe/mira.git
+  cd mira
+  cargo install --path crates/mira-viewer --locked
+  mira --root docs/example
+  ```
+</section>
