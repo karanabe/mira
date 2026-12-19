@@ -85,6 +85,12 @@ renders fenced `mermaid` blocks; the TUI displays image alternative text and
 ASCII Mermaid diagrams. The bundled Mermaid 11.17.2 distribution retains its
 upstream [MIT license](../crates/mira-viewer/assets/vendor/mermaid/LICENSE).
 
+The terminal centers the document in wide windows and reduces the margins in
+narrow ones. The status line shows the current row and total rendered rows.
+Headings use an underline or a level marker, and wrapped list items line up
+under their first word. Long table cells wrap within columns. When there
+is too little room, each row becomes a list of labeled values.
+
 Terminal diagrams support `graph` / `flowchart`, `sequenceDiagram`, and flat
 `stateDiagram` / `stateDiagram-v2` diagrams. Flowcharts and states show labeled
 boxes connected by ASCII arrows, one connection per strip; repeated node IDs

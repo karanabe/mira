@@ -164,6 +164,17 @@ widget. The widget clips if rendered into a narrower area; it does not rewrap.
 Width zero produces an empty layout. A grapheme that cannot fit is replaced by
 `�` rather than split across terminal cells.
 
+Prose wraps at Unicode line break opportunities across inline styles and
+links. Headings, quote bars, list markers, and indentation count toward the
+available width. Code uses a fitted frame when space allows. The widget
+draws the right border separately so its padding stays out of
+`Layout::plain_lines()` and cursor navigation.
+
+With `TablePolicy::Auto`, short columns keep their natural width while
+longer cells wrap in the remaining space. A table switches to labeled
+values if shrinking a column would leave fewer than ten cells or less than
+a quarter of its natural width. `TablePolicy::Stacked` always uses labels.
+
 [`Layout::links`] uses [`LinkPosition`] values containing a typed [`LinkId`],
 [`DocumentRow`], and [`CellRange`]. Wrapping or an inline style boundary can
 produce several positions for one link. [`Layout::headings`] uses the same

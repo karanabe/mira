@@ -99,7 +99,7 @@ impl StatefulWidget for MarkdownWidget<'_> {
             .enumerate()
         {
             let mut x = area.x;
-            for run in line {
+            for run in &line.runs {
                 if x >= area.right() {
                     break;
                 }
@@ -115,6 +115,13 @@ impl StatefulWidget for MarkdownWidget<'_> {
                     area.right() - x,
                 );
                 x = x.saturating_add(run.text.width().min(usize::from(u16::MAX)) as u16);
+            }
+            if let Some((column, style)) = line.edge
+                && column < area.width
+            {
+                buf[(area.x + column, area.y + offset as u16)]
+                    .set_symbol("│")
+                    .set_style(style);
             }
         }
     }

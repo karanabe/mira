@@ -13,6 +13,7 @@ repository.workspace = true
 [dependencies]
 markdown-model.workspace = true
 ratatui-core.workspace = true
+unicode-linebreak = "0.1.5"
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 [dev-dependencies]

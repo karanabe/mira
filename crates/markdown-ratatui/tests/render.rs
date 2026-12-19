@@ -248,3 +248,146 @@ fn malformed_sequence_fragments_preserve_the_entire_source() {
     assert!(text.contains("A->>B: before"));
     assert!(text.contains("A-->>B: after"));
 }
+
+#[test]
+fn headings_keep_distinct_levels_and_point_at_the_label() {
+    let mut view = MarkdownView::new(
+        "# 日本語\n\n## [Section](section.md)\n\n### Topic\n\n#### Detail\n\n##### Note\n\n###### Aside",
+    ).unwrap();
+    let layout = view.prepare(40).unwrap();
+    let lines = layout.plain_lines();
+    assert_eq!(lines[1], "━━━━━━");
+    let titles: Vec<_> = layout
+        .headings()
+        .iter()
+        .map(|h| lines[h.row().index()].as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "日本語",
+            "▌ Section",
+            "▎ Topic",
+            "▪ Detail",
+            "▫ Note",
+            "· Aside"
+        ]
+    );
+    assert_eq!(layout.links()[0].row(), layout.headings()[1].row());
+    assert_eq!(layout.links()[0].columns().range(), 2..9);
+    assert_eq!(lines.last().unwrap(), "· Aside");
+}
+
+#[test]
+fn prose_wraps_punctuation_with_its_word_even_across_style_changes() {
+    let mut view = MarkdownView::new("先に[読む](next.md)。\n\nRead **more**.  \nNext").unwrap();
+    let layout = view.prepare(8).unwrap();
+    let lines = layout.plain_lines();
+    assert_eq!(lines, ["先に読", "む。", "", "Read ", "more.", "Next"]);
+    let second = &layout.links()[1];
+    assert_eq!(second.row().index(), 1);
+    assert_eq!(second.columns().range(), 0..2);
+    let mut view = MarkdownView::new("one two three").unwrap();
+    assert_eq!(
+        view.prepare(7).unwrap().plain_lines().concat(),
+        "one two three"
+    );
+}
+
+#[test]
+fn nested_blocks_have_continuous_quotes_and_one_gap_between_siblings() {
+    let mut view = MarkdownView::new(
+        "> A\n>\n> - one\n>   - two\n\n9. alpha beta gamma\n10. last\n    - [ ] open\n    - [x] done\n\nAfter",
+    ).unwrap();
+    let lines = view.prepare(15).unwrap().plain_lines();
+    assert_eq!(
+        lines,
+        [
+            "│ A",
+            "│",
+            "│ • one",
+            "│   ◦ two",
+            "",
+            " 9. alpha beta ",
+            "    gamma",
+            "10. last",
+            "    ☐ open",
+            "    ☑ done",
+            "",
+            "After",
+        ]
+    );
+}
+
+#[test]
+fn code_frames_fit_the_viewport_without_padding_searchable_rows() {
+    use markdown_ratatui::CodePolicy;
+    let doc = Document::parse("```rust\n    ab日本c\n\nx\n```").unwrap();
+    for (policy, body) in [
+        (CodePolicy::Wrap, vec!["│     ab日", "│ 本c", "│ ", "│ x"]),
+        (CodePolicy::Clip, vec!["│     ab日", "│ ", "│ x"]),
+    ] {
+        let layout = Layout::new(
+            &doc,
+            12,
+            &LayoutOptions {
+                code: policy,
+                ..LayoutOptions::default()
+            },
+        )
+        .unwrap();
+        let lines = layout.plain_lines();
+        assert_eq!(lines[0], "╭─ rust ───╮");
+        assert_eq!(&lines[1..lines.len() - 1], body);
+        assert_eq!(lines.last().unwrap(), "╰──────────╯");
+        let area = Rect::new(1, 1, 12, lines.len() as u16);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 15, 8));
+        layout
+            .widget()
+            .render(area, &mut buf, &mut ViewState::default());
+        for y in 2..lines.len() as u16 {
+            assert_eq!(buf[(12, y)].symbol(), "│");
+            assert_eq!(buf[(13, y)].symbol(), " ");
+        }
+    }
+}
+
+#[test]
+fn long_fence_info_wraps_above_the_frame_and_preserves_the_source() {
+    let mut view = MarkdownView::new("```text title=notes\nfirst\n```").unwrap();
+    let lines = view.prepare(12).unwrap().plain_lines();
+    assert_eq!(lines[..2].concat(), "text title=notes");
+    assert!(lines[2].starts_with('╭'));
+    assert_eq!(lines[3], "│ first");
+    assert!(lines[4].starts_with('╰'));
+}
+
+#[test]
+fn tables_wrap_long_link_cells_and_keep_neighboring_columns_aligned() {
+    let mut view = MarkdownView::new(
+        "| ID | Details | N |\n| -- | :-- | --: |\n| A | [alpha beta gamma delta](next.md) | 20 |\n| B | 日本語 | 1 |",
+    ).unwrap();
+    let layout = view.prepare(22).unwrap();
+    let lines = layout.plain_lines();
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(lines[2], "A  │ alpha beta   │ 20");
+    assert_eq!(lines[3].trim_end(), "   │ gamma delta  │");
+    assert_eq!(lines[4], "B  │ 日本語       │  1");
+    assert_eq!(layout.links().len(), 2);
+    assert_eq!(layout.links()[1].columns().range(), 5..16);
+    assert!(
+        view.prepare(15)
+            .unwrap()
+            .plain_lines()
+            .iter()
+            .any(|s| s == "ID: A")
+    );
+    view.set_options(LayoutOptions {
+        line_limit: LineLimit::new(3).unwrap(),
+        ..LayoutOptions::default()
+    });
+    assert!(matches!(
+        view.prepare(22),
+        Err(LayoutError::TooManyLines { .. })
+    ));
+}

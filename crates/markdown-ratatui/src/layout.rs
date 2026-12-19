@@ -1,12 +1,14 @@
+mod table;
+mod wrap;
 use crate::{MarkdownWidget, sanitize_terminal_text};
 use markdown_model::{
-    Alignment, Block, BlockKind, Document, HeadingId, Inline, InlineKind, LinkId, ListKind, Table,
-    TableCell, TableRow, TaskState, plain_text,
+    Block, BlockKind, Document, HeadingId, HeadingLevel, Inline, InlineKind, LinkId, ListItem,
+    ListKind, TaskState, plain_text,
 };
 use ratatui_core::style::{Color, Modifier, Style};
 use std::{fmt, ops::Range};
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+use wrap::Wrap;
 
 /// Caller-provided styles used while preparing and rendering a layout.
 ///
@@ -16,7 +18,7 @@ use unicode_width::UnicodeWidthStr;
 pub struct Theme {
     /// Ordinary text.
     pub text: Style,
-    /// Heading text.
+    /// Headings, table headers, list markers, and completed tasks.
     pub heading: Style,
     /// Link labels.
     pub link: Style,
@@ -24,7 +26,7 @@ pub struct Theme {
     pub code: Style,
     /// Rendered Mermaid diagrams, independent of ordinary code blocks.
     pub diagram: Style,
-    /// Quote/list prefixes and table separators.
+    /// Quote prefixes, unchecked tasks, code borders, and table separators.
     pub muted: Style,
     /// Applied to the selected link by the widget.
     pub selected: Style,
@@ -37,7 +39,7 @@ impl Default for Theme {
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
             link: Style::default()
-                .fg(Color::Blue)
+                .fg(Color::LightBlue)
                 .add_modifier(Modifier::UNDERLINED),
             code: Style::default().fg(Color::Yellow),
             diagram: Style::default().fg(Color::Magenta),
@@ -58,7 +60,8 @@ pub enum CodePolicy {
 /// Controls table presentation during layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TablePolicy {
-    /// Use aligned columns if they fit, otherwise stack labeled cells.
+    /// Wrap long cells within aligned columns, falling back to labeled cells
+    /// when the available columns would be too narrow.
     #[default]
     Auto,
     /// Always stack each row's labeled cells.
@@ -260,6 +263,13 @@ pub(crate) struct Run {
     pub style: Style,
     pub link: Option<LinkId>,
 }
+#[derive(Clone, Debug)]
+pub(crate) struct Line {
+    pub runs: Vec<Run>,
+    // Draw the far edge without retaining padding or adding it to search
+    // results and cursor motions.
+    pub edge: Option<(u16, Style)>,
+}
 /// Prepared terminal rows and document-relative navigation positions.
 ///
 /// A layout owns its rendered text and styles, so the source [`Document`] and
@@ -268,7 +278,7 @@ pub(crate) struct Run {
 #[derive(Clone, Debug)]
 pub struct Layout {
     width: u16,
-    pub(crate) lines: Vec<Vec<Run>>,
+    pub(crate) lines: Vec<Line>,
     links: Vec<LinkPosition>,
     headings: Vec<HeadingPosition>,
     pub(crate) selected: Style,
@@ -299,12 +309,12 @@ impl Layout {
             options,
         };
         if width != 0 {
-            builder.blocks(document.blocks(), "")?;
+            builder.blocks(document.blocks(), "", 0)?;
         }
         let mut links = Vec::new();
-        for (row, runs) in builder.layout.lines.iter().enumerate() {
+        for (row, line) in builder.layout.lines.iter().enumerate() {
             let mut column = 0;
-            for run in runs {
+            for run in &line.runs {
                 let end = column + UnicodeWidthStr::width(run.text.as_str()) as u16;
                 if let Some(id) = run.link {
                     links.push(LinkPosition {
@@ -340,12 +350,15 @@ impl Layout {
     }
     /// Allocates the plain text of every prepared row.
     ///
+    /// Right-hand code borders and their padding are drawn by the widget
+    /// and excluded from the text used for searching and cursor movement.
+    ///
     /// This is useful for tests, export, and accessibility adapters. Render
     /// [`Layout::widget`] when styles are needed or the allocation is unwanted.
     pub fn plain_lines(&self) -> Vec<String> {
         self.lines
             .iter()
-            .map(|line| line.iter().map(|run| run.text.as_str()).collect())
+            .map(|line| line.runs.iter().map(|run| run.text.as_str()).collect())
             .collect()
     }
     /// Borrows this layout as a [`MarkdownWidget`].
@@ -364,18 +377,12 @@ fn run(text: impl Into<String>, style: Style) -> Run {
         link: None,
     }
 }
-fn push_run(line: &mut Vec<Run>, value: Run) {
-    if let Some(last) = line.last_mut()
-        && last.style == value.style
-        && last.link == value.link
-    {
-        last.text.push_str(&value.text);
-        return;
-    }
-    line.push(value);
-}
 impl Builder<'_> {
-    fn push(&mut self, line: Vec<Run>) -> Result<(), LayoutError> {
+    fn push(&mut self, runs: Vec<Run>) -> Result<(), LayoutError> {
+        self.push_line(Line { runs, edge: None })
+    }
+
+    fn push_line(&mut self, line: Line) -> Result<(), LayoutError> {
         let limit = self.options.line_limit;
         if self.layout.lines.len() >= limit.get() {
             return Err(LayoutError::TooManyLines { limit });
@@ -383,306 +390,254 @@ impl Builder<'_> {
         self.layout.lines.push(line);
         Ok(())
     }
-    fn text(
-        &mut self,
-        runs: Vec<Run>,
-        first: &str,
-        continuation: &str,
-        clip: bool,
-    ) -> Result<(), LayoutError> {
-        let width = usize::from(self.layout.width);
-        let prefix = |p: &str| -> String {
-            let mut out = String::new();
-            for g in p.graphemes(true) {
-                if out.width() + g.width() > width.saturating_sub(1) {
-                    break;
-                }
-                out.push_str(g);
-            }
-            out
-        };
-        let first = prefix(first);
-        let continuation = prefix(continuation);
-        let mut line = vec![run(first.clone(), self.options.theme.muted)];
-        let mut used = first.width();
-        let mut skipped = false;
-        for segment in runs {
-            let text = sanitize_terminal_text(&segment.text);
-            for word in text.split_word_bounds() {
-                let word_width = word.width();
-                if !clip
-                    && !word.contains('\n')
-                    && word_width <= width.saturating_sub(continuation.width())
-                    && used > first.width()
-                    && used + word_width > width
-                {
-                    self.push(std::mem::take(&mut line))?;
-                    line.push(run(continuation.clone(), self.options.theme.muted));
-                    used = continuation.width();
-                }
-                for g in word.graphemes(true) {
-                    if g == "\n" {
-                        self.push(std::mem::take(&mut line))?;
-                        line.push(run(continuation.clone(), self.options.theme.muted));
-                        used = continuation.width();
-                        skipped = false;
-                        continue;
-                    }
-                    if skipped {
-                        continue;
-                    }
-                    let mut g = g;
-                    let mut cells = g.width();
-                    let available = width.saturating_sub(continuation.width());
-                    if cells > available {
-                        g = "�";
-                        cells = 1;
-                    }
-                    if used + cells > width {
-                        if clip {
-                            skipped = true;
-                            continue;
-                        }
-                        self.push(std::mem::take(&mut line))?;
-                        line.push(run(continuation.clone(), self.options.theme.muted));
-                        used = continuation.width();
-                    }
-                    push_run(
-                        &mut line,
-                        Run {
-                            text: g.to_owned(),
-                            style: segment.style,
-                            link: segment.link,
-                        },
-                    );
-                    used += cells;
-                }
-            }
-        }
-        self.push(line)
+
+    // All generated prefixes use single-cell characters. Leave room for a
+    // wide glyph even inside deeply nested lists on narrow terminals.
+    fn prefix(&self, prefix: &str) -> String {
+        prefix
+            .chars()
+            .take(usize::from(self.layout.width.saturating_sub(2)))
+            .collect()
     }
-    fn blocks(&mut self, blocks: &[Block], prefix: &str) -> Result<(), LayoutError> {
+
+    fn gap(&mut self, prefix: &str) -> Result<(), LayoutError> {
+        let prefix = prefix.trim_end();
+        if prefix.is_empty() {
+            self.push(Vec::new())
+        } else {
+            self.push(vec![run(prefix, self.options.theme.muted)])
+        }
+    }
+
+    fn text(&mut self, runs: Vec<Run>, prefix: &str) -> Result<(), LayoutError> {
+        self.hanging(runs, prefix, run("", self.options.theme.muted))
+    }
+
+    fn hanging(&mut self, runs: Vec<Run>, prefix: &str, marker: Run) -> Result<(), LayoutError> {
+        let available = usize::from(self.layout.width) - prefix.width();
+        let mut marker =
+            (marker.text.width() + 2 <= available && !marker.text.is_empty()).then_some(marker);
+        let indent = marker.as_ref().map_or(0, |m| m.text.width());
+        let muted = self.options.theme.muted;
+        wrap::lines(runs, available - indent, Wrap::Prose, |mut line| {
+            if let Some(marker) = marker.take() {
+                line.insert(0, marker);
+            } else if indent > 0 {
+                line.insert(0, run(" ".repeat(indent), muted));
+            }
+            if !prefix.is_empty() {
+                line.insert(0, run(prefix, muted));
+            }
+            self.push(line)
+        })
+    }
+
+    fn blocks(
+        &mut self,
+        blocks: &[Block],
+        prefix: &str,
+        list_depth: usize,
+    ) -> Result<(), LayoutError> {
         let theme = &self.options.theme;
-        for block in blocks {
+        for (index, block) in blocks.iter().enumerate() {
+            // Only siblings introduce spacing. Closing a container never
+            // adds another empty row after its final child.
+            if index > 0 {
+                self.gap(prefix)?;
+            }
             match block.kind() {
-                BlockKind::Paragraph(content) => self.text(
-                    inlines(content, theme.text, theme, None),
-                    prefix,
-                    prefix,
-                    false,
-                )?,
-                BlockKind::Heading { id, content, .. } => {
+                BlockKind::Paragraph(content) => {
+                    self.text(inlines(content, theme.text, theme, None), prefix)?;
+                }
+                BlockKind::Heading { level, id, content } => {
+                    let start = self.layout.lines.len();
                     self.layout.headings.push(HeadingPosition {
                         id: id.clone(),
-                        row: DocumentRow::new(self.layout.lines.len()),
+                        row: DocumentRow::new(start),
                     });
-                    self.text(
+                    let marker = match level {
+                        HeadingLevel::H1 => "",
+                        HeadingLevel::H2 => "▌ ",
+                        HeadingLevel::H3 => "▎ ",
+                        HeadingLevel::H4 => "▪ ",
+                        HeadingLevel::H5 => "▫ ",
+                        HeadingLevel::H6 => "· ",
+                    };
+                    self.hanging(
                         inlines(content, theme.heading, theme, None),
                         prefix,
-                        prefix,
-                        false,
+                        run(marker, theme.heading),
                     )?;
-                }
-                BlockKind::Quote(children) => self.blocks(children, &format!("{prefix}│ "))?,
-                BlockKind::List { kind, items } => {
-                    for (index, item) in items.iter().enumerate() {
-                        let marker = match item.task() {
-                            TaskState::Checked => "[x] ".to_owned(),
-                            TaskState::Unchecked => "[ ] ".to_owned(),
-                            TaskState::Plain => match kind {
-                                ListKind::Unordered => "• ".to_owned(),
-                                ListKind::Ordered { start } => {
-                                    format!("{}. ", start.saturating_add(index as u64))
-                                }
-                            },
-                        };
-                        let first = format!("{prefix}{marker}");
-                        let rest = format!("{prefix}{}", " ".repeat(marker.width()));
-                        if let Some((head, tail)) = item.blocks().split_first() {
-                            if let BlockKind::Paragraph(content) = head.kind() {
-                                self.text(
-                                    inlines(content, theme.text, theme, None),
-                                    &first,
-                                    &rest,
-                                    false,
-                                )?;
-                                self.blocks(tail, &rest)?;
-                            } else {
-                                self.text(Vec::new(), &first, &rest, false)?;
-                                self.blocks(item.blocks(), &rest)?;
-                            }
-                        } else {
-                            self.text(Vec::new(), &first, &rest, false)?;
-                        }
+                    if *level == HeadingLevel::H1 {
+                        let length = self.layout.lines[start..]
+                            .iter()
+                            .map(|line| wrap::width(&line.runs) - prefix.width())
+                            .max()
+                            .unwrap_or_default();
+                        self.push(vec![
+                            run(prefix, theme.muted),
+                            run("━".repeat(length), theme.heading),
+                        ])?;
                     }
+                }
+                BlockKind::Quote(children) => {
+                    let quoted = self.prefix(&format!("{prefix}│ "));
+                    self.blocks(children, &quoted, list_depth)?;
+                }
+                BlockKind::List { kind, items } => {
+                    self.list(*kind, items, prefix, list_depth)?;
                 }
                 BlockKind::Code { kind, text } => {
                     let info = kind.info().unwrap_or_default();
-                    if info.split_whitespace().next() == Some("mermaid") {
-                        let width = usize::from(self.layout.width).saturating_sub(prefix.width());
+                    if info
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("mermaid"))
+                    {
+                        let width = usize::from(self.layout.width) - prefix.width();
                         match crate::mermaid::render(text, width) {
                             Ok(lines) => {
                                 for line in lines {
-                                    self.text(
-                                        vec![run(line, theme.diagram)],
-                                        prefix,
-                                        prefix,
-                                        true,
-                                    )?;
+                                    self.push(vec![
+                                        run(prefix, theme.muted),
+                                        run(line, theme.diagram),
+                                    ])?;
                                 }
-                                self.push(Vec::new())?;
                                 continue;
                             }
                             Err(reason) => self.text(
                                 vec![run(format!("Mermaid source ({reason})"), theme.muted)],
                                 prefix,
-                                prefix,
-                                false,
                             )?,
                         }
                     }
-                    self.text(
-                        vec![run(
-                            format!("┌ {}", sanitize_terminal_text(info)),
-                            theme.muted,
-                        )],
-                        prefix,
-                        prefix,
-                        false,
-                    )?;
-                    for line in text.lines() {
-                        self.text(
-                            vec![run(line, theme.code)],
-                            &format!("{prefix}│ "),
-                            &format!("{prefix}│ "),
-                            self.options.code == CodePolicy::Clip,
-                        )?;
-                    }
-                    self.text(vec![run("└", theme.muted)], prefix, prefix, false)?;
+                    self.code(text, info, prefix)?;
                 }
                 BlockKind::Literal(text) => {
-                    self.text(vec![run(text, theme.text)], prefix, prefix, false)?
+                    self.text(vec![run(text.trim_end_matches('\n'), theme.text)], prefix)?
                 }
-                BlockKind::Rule => self.text(
-                    vec![run(
-                        "─".repeat(usize::from(self.layout.width).saturating_sub(prefix.width())),
+                BlockKind::Rule => self.push(vec![
+                    run(prefix, theme.muted),
+                    run(
+                        "─".repeat(usize::from(self.layout.width) - prefix.width()),
                         theme.muted,
-                    )],
-                    prefix,
-                    prefix,
-                    false,
-                )?,
+                    ),
+                ])?,
                 BlockKind::Table(table) => self.table(table, prefix)?,
             }
-            self.push(Vec::new())?;
         }
         Ok(())
     }
-    fn table(&mut self, table: &Table, prefix: &str) -> Result<(), LayoutError> {
+
+    fn list(
+        &mut self,
+        kind: ListKind,
+        items: &[ListItem],
+        prefix: &str,
+        list_depth: usize,
+    ) -> Result<(), LayoutError> {
         let theme = &self.options.theme;
-        let header = table.header().cells();
-        let rows = table.rows();
-        let align = table.alignments();
-        let mut widths: Vec<usize> = header
-            .iter()
-            .map(|c| {
-                sanitize_terminal_text(&plain_text(c.inlines()))
-                    .width()
-                    .max(1)
-            })
-            .collect();
-        for row in rows {
-            for (i, cell) in row.cells().iter().enumerate() {
-                if let Some(w) = widths.get_mut(i) {
-                    *w = (*w).max(sanitize_terminal_text(&plain_text(cell.inlines())).width());
+        let digits = match kind {
+            ListKind::Ordered { start } => start
+                .saturating_add(items.len().saturating_sub(1) as u64)
+                .to_string()
+                .len(),
+            ListKind::Unordered => 0,
+        };
+        for (index, item) in items.iter().enumerate() {
+            let number = match kind {
+                ListKind::Unordered => String::new(),
+                ListKind::Ordered { start } => {
+                    format!("{:>digits$}. ", start.saturating_add(index as u64))
                 }
-            }
-        }
-        let total =
-            widths.iter().sum::<usize>() + widths.len().saturating_sub(1) * 3 + prefix.width();
-        if total > usize::from(self.layout.width) || self.options.tables == TablePolicy::Stacked {
-            // Keep headers even in an empty table.
-            self.text(
-                inlines_join(header, theme.heading, theme),
-                prefix,
-                prefix,
-                false,
-            )?;
-            for row in rows {
-                for (i, cell) in row.cells().iter().enumerate() {
-                    let label = header
-                        .get(i)
-                        .map_or_else(|| format!("Column {}", i + 1), |c| plain_text(c.inlines()));
-                    let mut runs = vec![run(format!("{label}: "), theme.heading)];
-                    runs.extend(inlines(cell.inlines(), theme.text, theme, None));
-                    self.text(runs, prefix, prefix, false)?;
-                }
-                self.push(Vec::new())?;
-            }
-        } else {
-            for (index, row) in std::iter::once(header)
-                .chain(rows.iter().map(TableRow::cells))
-                .enumerate()
-            {
-                let mut runs = Vec::new();
-                for (i, cell) in row.iter().enumerate() {
-                    if i > 0 {
-                        runs.push(run(" │ ", theme.muted));
-                    }
-                    let content = inlines(
-                        cell.inlines(),
-                        if index == 0 {
-                            theme.heading
-                        } else {
-                            theme.text
-                        },
-                        theme,
-                        None,
-                    );
-                    let size: usize = content
-                        .iter()
-                        .map(|run| sanitize_terminal_text(&run.text).width())
-                        .sum();
-                    let pad = widths.get(i).copied().unwrap_or(size).saturating_sub(size);
-                    let left = match align.get(i).unwrap_or(&Alignment::None) {
-                        Alignment::Right => pad,
-                        Alignment::Center => pad / 2,
-                        _ => 0,
+            };
+            let marker = match item.task() {
+                TaskState::Checked => run(format!("{number}☑ "), theme.heading),
+                TaskState::Unchecked => run(format!("{number}☐ "), theme.muted),
+                TaskState::Plain if number.is_empty() => {
+                    let bullet = match list_depth {
+                        0 => "• ",
+                        1 => "◦ ",
+                        _ => "▪ ",
                     };
-                    runs.push(run(" ".repeat(left), theme.text));
-                    runs.extend(content);
-                    runs.push(run(" ".repeat(pad - left), theme.text));
+                    run(bullet, theme.heading)
                 }
-                self.text(runs, prefix, prefix, false)?;
-                if index == 0 {
-                    self.text(
-                        vec![run(
-                            widths
-                                .iter()
-                                .map(|w| "─".repeat(*w))
-                                .collect::<Vec<_>>()
-                                .join("─┼─"),
-                            theme.muted,
-                        )],
-                        prefix,
-                        prefix,
-                        false,
-                    )?;
-                }
+                TaskState::Plain => run(number, theme.heading),
+            };
+            let rest = self.prefix(&format!("{prefix}{}", " ".repeat(marker.text.width())));
+            let (head, tail) = if let Some((block, tail)) = item.blocks().split_first()
+                && let BlockKind::Paragraph(content) = block.kind()
+            {
+                (inlines(content, theme.text, theme, None), tail)
+            } else {
+                (Vec::new(), item.blocks())
+            };
+            self.hanging(head, prefix, marker)?;
+            if tail
+                .first()
+                .is_some_and(|b| matches!(b.kind(), BlockKind::Paragraph(_)))
+            {
+                self.gap(prefix)?;
             }
+            self.blocks(tail, &rest, list_depth + 1)?;
         }
         Ok(())
     }
-}
-fn inlines_join(cells: &[TableCell], style: Style, theme: &Theme) -> Vec<Run> {
-    let mut runs = Vec::new();
-    for (i, cell) in cells.iter().enumerate() {
-        if i > 0 {
-            runs.push(run(" / ", theme.muted));
+
+    fn code(&mut self, text: &str, info: &str, prefix: &str) -> Result<(), LayoutError> {
+        let theme = &self.options.theme;
+        let available = usize::from(self.layout.width) - prefix.width();
+        let info = sanitize_terminal_text(info);
+        let framed = available >= 8;
+        let width = if framed {
+            let longest = text
+                .lines()
+                .map(|l| sanitize_terminal_text(l).width())
+                .max()
+                .unwrap_or(0);
+            (available - 4).min(longest.max(info.width() + 2).max(20))
+        } else {
+            available
+        };
+        let mut gutter = prefix.to_owned();
+        let caption_fits = framed && info.width() < width;
+        if !info.is_empty() && !caption_fits {
+            // Long fence metadata wraps above the frame instead of breaking its edges.
+            self.text(vec![run(&info, theme.muted)], prefix)?;
         }
-        runs.extend(inlines(cell.inlines(), style, theme, None));
+        if framed {
+            gutter.push_str("│ ");
+            let mut top = vec![run(format!("{prefix}╭─"), theme.muted)];
+            let mut remaining = width + 1;
+            if !info.is_empty() && caption_fits {
+                top.push(run(
+                    format!(" {info} "),
+                    theme.code.add_modifier(Modifier::BOLD),
+                ));
+                remaining -= info.width() + 2;
+            }
+            top.push(run(format!("{}╮", "─".repeat(remaining)), theme.muted));
+            self.push(top)?;
+        }
+        let mode = match self.options.code {
+            CodePolicy::Clip => Wrap::Clip,
+            CodePolicy::Wrap => Wrap::Literal,
+        };
+        let edge = framed.then(|| ((prefix.width() + width + 3) as u16, theme.muted));
+        for source in text.lines() {
+            wrap::lines(vec![run(source, theme.code)], width, mode, |mut line| {
+                line.insert(0, run(&gutter, theme.muted));
+                self.push_line(Line { runs: line, edge })
+            })?;
+        }
+        if framed {
+            self.push(vec![run(
+                format!("{prefix}╰{}╯", "─".repeat(width + 2)),
+                theme.muted,
+            )])?;
+        }
+        Ok(())
     }
-    runs
 }
 fn inlines(content: &[Inline], style: Style, theme: &Theme, link: Option<LinkId>) -> Vec<Run> {
     let mut out = Vec::new();

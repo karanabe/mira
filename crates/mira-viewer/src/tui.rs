@@ -14,9 +14,10 @@ use navigation::Navigation;
 use ratatui::{
     Frame,
     crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Margin},
     style::{Color, Modifier, Style},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    text::{Line, Span},
+    widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
 };
 use search::Search;
 use std::{
@@ -829,21 +830,29 @@ impl Browser {
             Constraint::Length(1),
         ])
         .areas(frame.area());
+        // Keep margins outside the layout so search, links, and Vim columns
+        // all share the same origin. Give small windows their cells back.
+        let inset = match body.width {
+            0..=15 => 0,
+            16..=59 => 1,
+            width => 3.max(width.saturating_sub(112) / 2),
+        };
+        let content = body.inner(Margin::new(inset, u16::from(body.height >= 12)));
+        let header = header.inner(Margin::new(inset, 0));
+        let status = status.inner(Margin::new(inset, 0));
+        let accent = Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD);
+        let muted = Style::default().fg(Color::DarkGray);
+        let path = self.path.as_ref().map_or("", RootRelativePath::as_str);
         frame.render_widget(
-            Paragraph::new(format!(
-                " mira · {}",
-                self.path.as_ref().map_or("", RootRelativePath::as_str)
-            ))
-            .style(
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
+            Line::from(vec![
+                Span::styled("mira", accent),
+                Span::styled(" · ", muted),
+                Span::raw(sanitize_terminal_text(path).replace('\n', " ")),
+            ]),
             header,
         );
-        let border = Block::default().borders(Borders::ALL);
-        let content = border.inner(body);
-        frame.render_widget(border, body);
         if self.width != content.width && self.panel == Panel::Workspace {
             self.width = content.width;
             self.schedule_workspace();
@@ -1051,11 +1060,6 @@ impl Browser {
                 body,
             );
         }
-        let line = format!(
-            " row {} · {}",
-            self.cursor.line().saturating_add(1),
-            sanitize_terminal_text(&self.status).replace('\n', " ")
-        );
         let line = if let Some((draft, backwards)) = &self.search_input {
             format!(
                 "{}{}▏ · Enter Search · Esc Cancel",
@@ -1076,12 +1080,34 @@ impl Browser {
                 " j/k Select · Enter Open · i Edit query · Esc Close".into()
             }
         } else {
-            line
+            let total = self.lines.len();
+            let current = self.cursor.line().saturating_add(1).min(total);
+            let row = format!("row {current}/{total}");
+            let space = usize::from(status.width).saturating_sub(row.width() + 3);
+            let message = if self.status == READY_STATUS {
+                [
+                    READY_STATUS,
+                    "Space ff Files · / Search · F1 Help",
+                    "/ Search · F1 Help",
+                    "F1 Help",
+                ]
+                .into_iter()
+                .find(|hint| hint.width() <= space)
+                .unwrap_or_default()
+            } else {
+                &self.status
+            };
+            let mut spans = vec![Span::styled(row, accent)];
+            if !message.is_empty() {
+                spans.push(Span::styled(" · ", muted));
+                spans.push(Span::raw(
+                    sanitize_terminal_text(message).replace('\n', " "),
+                ));
+            }
+            frame.render_widget(Line::from(spans), status);
+            return Ok(());
         };
-        frame.render_widget(
-            Paragraph::new(line).style(Style::default().fg(Color::DarkGray)),
-            status,
-        );
+        frame.render_widget(Paragraph::new(line).style(accent), status);
         Ok(())
     }
 }
@@ -1200,6 +1226,30 @@ mod tests {
         terminal.draw(|frame| browser.draw(frame).unwrap()).unwrap();
         terminal.backend().buffer().clone()
     }
+    #[tokio::test]
+    async fn centered_document_keeps_link_selection_and_search_on_the_label_after_resize() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("README.md"), "## 日本語 [guide](guide.md)").unwrap();
+        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let mut browser = Browser::new(shared, false).await.unwrap();
+        screen(&mut browser, 160, 24);
+        press(&mut browser, KeyCode::Tab).await;
+        let selected = screen(&mut browser, 160, 24);
+        let inset = (160 - browser.width) / 2;
+        assert!(inset > 3);
+        assert_eq!(selected[(inset + 9, 2)].symbol(), "g");
+        assert_eq!(selected[(inset + 9, 2)].bg, Color::Blue);
+        type_keys(&mut browser, "/guide").await;
+        press(&mut browser, KeyCode::Enter).await;
+        for width in [160, 40, 160] {
+            let buf = screen(&mut browser, width, 24);
+            let x = (width - browser.width) / 2 + 9;
+            assert_eq!(buf[(x, 2)].symbol(), "g");
+            assert_eq!(buf[(x, 2)].bg, Color::Yellow);
+            assert_ne!(buf[(x - 1, 2)].bg, Color::Yellow);
+        }
+    }
+
     #[tokio::test]
     async fn vim_cursor_counts_pages_words_and_panel_resets() {
         let dir = tempfile::tempdir().unwrap();
