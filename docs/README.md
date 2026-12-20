@@ -1,16 +1,16 @@
 # Mira documentation
 
 Run `mira --root docs/example` from the repository root to open the
-[sample hike plan](example/README.md). You can read the guides below
-directly from the checkout or preview the searchable site.
+[sample hike plan](example/README.md). The getting started guide walks you
+through the example.
 
 | English | 日本語 |
 | --- | --- |
-| [Get started with Mira](src/content/docs/guides/getting-started.md) | [Mira の使い方](src/content/docs/ja/guides/getting-started.md) |
-| [Read in the terminal](src/content/docs/guides/terminal.md) | [ターミナルでの操作](src/content/docs/ja/guides/terminal.md) |
-| [Read in the browser](src/content/docs/guides/browser.md) | [ブラウザでの操作](src/content/docs/ja/guides/browser.md) |
-| [Command-line options](src/content/docs/reference/cli.md) | [起動オプション](src/content/docs/ja/reference/cli.md) |
-| [Markdown and diagrams](src/content/docs/reference/markdown.md) | [Markdown と図表](src/content/docs/ja/reference/markdown.md) |
+| [Get started with Mira](https://mira.foundation2.dev/guides/getting-started/) | [Mira の使い方](https://mira.foundation2.dev/ja/guides/getting-started/) |
+| [Read in the terminal](https://mira.foundation2.dev/guides/terminal/) | [ターミナルでの操作](https://mira.foundation2.dev/ja/guides/terminal/) |
+| [Read in the browser](https://mira.foundation2.dev/guides/browser/) | [ブラウザでの操作](https://mira.foundation2.dev/ja/guides/browser/) |
+| [Command-line options](https://mira.foundation2.dev/reference/cli/) | [起動オプション](https://mira.foundation2.dev/ja/reference/cli/) |
+| [Markdown and diagrams](https://mira.foundation2.dev/reference/markdown/) | [Markdown と図表](https://mira.foundation2.dev/ja/reference/markdown/) |
 
 ## Preview the site
 

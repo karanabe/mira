@@ -34,7 +34,8 @@ mira --ui web --open
 
 ## Learn more
 
-- [Usage guides](docs/README.md) in English and Japanese, with a hands-on example
+- [Usage guides](https://mira.foundation2.dev/) in English and
+  [Japanese](https://mira.foundation2.dev/ja/), with a hands-on example
 - [Contributing](CONTRIBUTING.md): development and tests
 - Reusable libraries: [markdown-model](crates/markdown-model/README.md) and
   [markdown-ratatui](crates/markdown-ratatui/README.md)
