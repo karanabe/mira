@@ -26,17 +26,27 @@ Open the printed URL for English or append `/ja/` for Japanese. Use
 `pnpm dev:status` to find the URL and `pnpm dev:stop` to stop the server.
 
 Run `pnpm test` to build the static site in `dist/` and check the translated
-pages, links, and search indexes. Run `pnpm preview` to try full-text search
-on that build. Set `SITE_URL` to the public origin when building for deployment
-at the root of a domain. Local builds omit the sitemap.
+pages, links, search indexes, and sitemap. Run `pnpm preview` to try full-text
+search on that build.
+
+## Publish the site
+
+Run `pnpm build` from `docs/` and deploy the contents of `dist/` to
+`https://mira.foundation2.dev`. The `project.site` setting in `astro.config.mjs`
+sets the public URL for canonical links, the sitemap, and `robots.txt`.
+The sitemap links the English and Japanese versions of each page.
 
 ## Edit the guides
 
 This Astro Starlight site uses the MIT-licensed
-[Ridgeline theme](https://github.com/karanabe/astro-theme-ridgeline/tree/3facc20e486d1abdb6015be38a88ccd9a13087d6).
+[Ridgeline theme](https://github.com/karanabe/astro-theme-ridgeline/tree/60324aa2c02b3af3678032de045c455f1ae221e3).
 See [LICENSE](LICENSE) for the theme license.
 
 Keep matching paths under `src/content/docs/` and `src/content/docs/ja/`.
 Update the examples in both languages together. The screenshots in
 `src/assets/` show the terminal and browser running Mira on `docs/example`.
 Project links, locales, and sidebar groups live in `astro.config.mjs`.
+
+Set `updatedAt` in each translation's frontmatter to the date of its last
+significant change. The sitemap uses the UTC date (`YYYY-MM-DD`) for
+`<lastmod>` and omits it when `updatedAt` is missing or empty.

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { sep } from 'node:path';
 import test from 'node:test';
 
+const site = 'https://mira.foundation2.dev';
 const output = new URL('../dist/', import.meta.url);
 const content = new URL('../src/content/docs/', import.meta.url);
 const read = (path) => readFileSync(new URL(path, output), 'utf8');
@@ -26,7 +27,7 @@ test('local links, fragments, and images resolve in the static site', () => {
 	const pages = readdirSync(output, { recursive: true }).filter((file) => file.endsWith('.html'));
 	for (const page of pages) {
 		const path = page.split(sep).join('/').replace(/index\.html$/, '');
-		const url = new URL(path, 'http://localhost/');
+		const url = new URL(path, site);
 		for (const [, href] of read(page).matchAll(/<(?:a|img)\b[^>]*?\s(?:href|src)="([^"]+)"/g)) {
 			const target = new URL(href, url);
 			if (target.origin !== url.origin) continue;
@@ -47,4 +48,11 @@ test('Pagefind indexes the landing page and articles in each language', () => {
 	for (const lang of ['en', 'ja']) {
 		assert.equal(languages[lang].page_count, english.filter((name) => name !== 'tags.mdx').length);
 	}
+});
+
+test('canonical links and the sitemap use the public domain', () => {
+	assert.ok(read('index.html').includes(`rel="canonical" href="${site}/"`));
+	assert.ok(read('robots.txt').split('\n').includes(`Sitemap: ${site}/sitemap-index.xml`));
+	assert.ok(read('sitemap-index.xml').includes(`<loc>${site}/sitemap-0.xml</loc>`));
+	assert.ok(read('sitemap-0.xml').includes(`<loc>${site}/</loc>`));
 });

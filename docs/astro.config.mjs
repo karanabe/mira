@@ -1,24 +1,29 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import sitemap from './src/plugins/sitemap.mjs';
 
 const project = {
 	title: 'Mira',
 	description: 'Read local Markdown in your terminal or browser with Mira.',
+	site: 'https://mira.foundation2.dev',
 	repository: 'https://github.com/karanabe/mira',
 };
 
+const locales = {
+	root: { label: 'English', lang: 'en' },
+	ja: { label: '日本語', lang: 'ja' },
+};
+
 export default defineConfig({
-	site: process.env.SITE_URL,
+	site: project.site,
 	integrations: [
+		sitemap(locales),
 		starlight({
 			title: project.title,
 			logo: { src: './public/favicon.svg' },
 			description: project.description,
-			locales: {
-				root: { label: 'English', lang: 'en' },
-				ja: { label: '日本語', lang: 'ja' },
-			},
+			locales,
 			social: [{ icon: 'github', label: 'GitHub', href: project.repository }],
 			editLink: {
 				baseUrl: `${project.repository}/edit/master/docs/`,
