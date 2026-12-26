@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/markdown-model", "crates/markdown-ratatui", "crates/mira-viewer"]
+members = ["crates/markdown-model", "crates/markdown-ratatui", "crates/mira-core", "crates/mira-viewer"]
 default-members = ["crates/mira-viewer"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/karanabe/mira"
 
 [workspace.dependencies]
+mira-core = { version = "0.1.0", path = "crates/mira-core" }
 markdown-model = { version = "0.1.0", path = "crates/markdown-model" }
 markdown-ratatui = { version = "0.2.0", path = "crates/markdown-ratatui" }
 ratatui-core = { version = "0.1.2", default-features = false }

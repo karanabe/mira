@@ -1,5 +1,4 @@
 use cap_std::fs::Dir;
-use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fmt,
@@ -8,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-pub(crate) const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FILES: usize = 10_000;
 const EXCLUDED: &[&str] = &[
@@ -59,14 +58,18 @@ fn classify_target(target: &str) -> TargetKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
-pub(crate) struct RootRelativePath(String);
+/// A UTF-8 path relative to a repository, with `/` separators.
+/// Construction checks syntax only. The repository checks discovery and
+/// containment again when opening a file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RootRelativePath(String);
 impl RootRelativePath {
-    pub(crate) fn new(value: impl Into<String>) -> Result<Self, FileError> {
+    /// Validates a literal path without interpreting percent escapes.
+    pub fn new(value: impl Into<String>) -> Result<Self, FileError> {
         let value = value.into();
         let path = Path::new(&value);
-        if value.is_empty()
+        if value.split('/').any(|part| part.is_empty() || part == ".")
+            || (cfg!(windows) && value.contains(':'))
             || value.contains('\\')
             || value.chars().any(char::is_control)
             || path
@@ -77,13 +80,19 @@ impl RootRelativePath {
         }
         Ok(Self(value))
     }
-    pub(crate) fn as_str(&self) -> &str {
+    /// Decodes a UTF-8 path once, then validates it as a literal path.
+    pub fn from_encoded(value: &str) -> Result<Self, FileError> {
+        Self::new(decode(value)?)
+    }
+    /// Returns the literal, slash-separated path.
+    pub fn as_str(&self) -> &str {
         &self.0
     }
-    pub(crate) fn as_path(&self) -> &Path {
+    fn as_path(&self) -> &Path {
         Path::new(&self.0)
     }
-    pub(crate) fn is_markdown(&self) -> bool {
+    /// Recognizes `.md` and `.markdown` case-insensitively.
+    pub fn is_markdown(&self) -> bool {
         is_markdown(self.as_str())
     }
 }
@@ -93,18 +102,22 @@ impl fmt::Display for RootRelativePath {
     }
 }
 
+/// A decoded fragment, without the leading `#`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Anchor(String);
+pub struct Anchor(String);
 impl Anchor {
-    pub(crate) fn as_str(&self) -> &str {
+    /// Returns the fragment to compare with a generated heading ID.
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
+/// An external HTTP, HTTPS or mailto link. No network request is made.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ExternalUrl(String);
+pub struct ExternalUrl(String);
 impl ExternalUrl {
-    pub(crate) fn as_str(&self) -> &str {
+    /// Returns the original URL, including any percent escapes.
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -114,15 +127,35 @@ impl fmt::Display for ExternalUrl {
     }
 }
 
+/// Discovery, access or validation failed.
 #[derive(Debug)]
-pub(crate) enum FileError {
-    Io { path: PathBuf, source: io::Error },
+#[non_exhaustive]
+pub enum FileError {
+    /// A filesystem operation failed.
+    Io {
+        /// Path involved in the operation.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        source: io::Error,
+    },
+    /// Directory traversal failed.
     Walk(ignore::Error),
+    /// Invalid target, unsupported path or file outside the discovered set.
     Forbidden(String),
-    TooLarge { path: String, limit: usize },
+    /// A file exceeded the limit for its type.
+    TooLarge {
+        /// Root-relative path.
+        path: String,
+        /// Maximum accepted size in bytes.
+        limit: usize,
+    },
+    /// More than 10,000 supported files were discovered.
     TooManyFiles,
-    Utf8(std::string::FromUtf8Error),
+    /// Markdown was not valid UTF-8.
+    Utf8(std::str::Utf8Error),
+    /// Parsing exceeded the document model's resource limits.
     Parse(markdown_model::ParseError),
+    /// The image signature did not match an allowed extension.
     InvalidImage,
 }
 impl fmt::Display for FileError {
@@ -134,7 +167,7 @@ impl fmt::Display for FileError {
             Self::TooLarge { path, limit } => write!(f, "{path} exceeds the {limit}-byte limit"),
             Self::TooManyFiles => write!(
                 f,
-                "root contains more than {MAX_FILES} supported files; choose a smaller --root"
+                "root contains more than {MAX_FILES} supported files; choose a smaller root directory"
             ),
             Self::Utf8(e) => write!(f, "Markdown must be UTF-8: {e}"),
             Self::Parse(e) => e.fmt(f),
@@ -166,6 +199,28 @@ pub(crate) struct Stamp {
     pub bytes: u64,
 }
 
+// Windows junctions and other reparse points may look like ordinary directories.
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+fn discoverable(entry: &ignore::DirEntry) -> bool {
+    if entry.depth() == 0 {
+        return true;
+    }
+    if EXCLUDED.iter().any(|name| entry.file_name() == *name) || entry.path_is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        entry
+            .metadata()
+            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 pub(crate) struct Root {
     path: PathBuf,
     dir: Dir,
@@ -193,6 +248,24 @@ impl Root {
         &self.path
     }
     pub fn scan(&self) -> Result<BTreeMap<RootRelativePath, Stamp>, FileError> {
+        // A walker follows its starting directory even with follow_links(false).
+        let metadata = self
+            .path
+            .symlink_metadata()
+            .map_err(|source| FileError::Io {
+                path: self.path.clone(),
+                source,
+            })?;
+        if !metadata.is_dir() {
+            return Err(FileError::Forbidden(self.path.display().to_string()));
+        }
+        #[cfg(windows)]
+        if std::os::windows::fs::MetadataExt::file_attributes(&metadata)
+            & FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
+            return Err(FileError::Forbidden(self.path.display().to_string()));
+        }
         let mut builder = ignore::WalkBuilder::new(&self.path);
         builder
             .hidden(false)
@@ -203,9 +276,7 @@ impl Root {
             .git_ignore(!self.include_ignored)
             .git_exclude(!self.include_ignored)
             .ignore(!self.include_ignored)
-            .filter_entry(|e| {
-                e.depth() == 0 || !EXCLUDED.iter().any(|name| e.file_name() == *name)
-            });
+            .filter_entry(discoverable);
         let mut files = BTreeMap::new();
         for entry in builder.build() {
             let entry = entry.map_err(FileError::Walk)?;
@@ -252,7 +323,13 @@ impl Root {
                     path: path.clone(),
                     source,
                 })?;
-            if metadata.is_symlink() {
+            #[cfg(windows)]
+            if cap_std::fs::MetadataExt::file_attributes(&metadata) & FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+            {
+                return Err(FileError::Forbidden(relative.to_string()));
+            }
+            if metadata.is_symlink() || (path == relative_path && !metadata.is_file()) {
                 return Err(FileError::Forbidden(relative.to_string()));
             }
         }
@@ -299,22 +376,29 @@ impl Root {
         Ok(bytes)
     }
 }
-pub(crate) fn is_markdown(path: &str) -> bool {
+fn is_markdown(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("md") || s.eq_ignore_ascii_case("markdown"))
 }
+/// Raster formats accepted by the repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ImageFormat {
+pub enum ImageFormat {
+    /// Portable Network Graphics.
     Png,
+    /// JPEG (`.jpg` or `.jpeg`).
     Jpeg,
+    /// GIF87a or GIF89a.
     Gif,
+    /// WebP in a RIFF container.
     Webp,
+    /// AV1 Image File Format.
     Avif,
 }
 impl ImageFormat {
-    pub(crate) fn from_path(path: &str) -> Option<Self> {
+    /// Infers a format from an extension alone. Use [`crate::Repository::image`] to check bytes.
+    pub fn from_path(path: &str) -> Option<Self> {
         match Path::new(path)
             .extension()?
             .to_str()?
@@ -329,7 +413,8 @@ impl ImageFormat {
             _ => None,
         }
     }
-    pub(crate) const fn media_type(self) -> &'static str {
+    /// Returns the MIME type for this image format.
+    pub const fn media_type(self) -> &'static str {
         match self {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
@@ -356,16 +441,23 @@ pub(crate) fn validate_image(path: &str, bytes: &[u8]) -> Result<ImageFormat, Fi
         Err(FileError::InvalidImage)
     }
 }
+/// A classified Markdown destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Destination {
+pub enum Destination {
+    /// A path inside the root, possibly the current document.
     Local {
+        /// Resolved path. Existence and access are checked on read.
         path: RootRelativePath,
+        /// Optional decoded fragment.
         anchor: Option<Anchor>,
     },
+    /// A URL with an allowed external scheme.
     External(ExternalUrl),
 }
-/// Interpret a Markdown destination exactly once, relative to the current document.
-pub(crate) fn resolve(current: &RootRelativePath, target: &str) -> Result<Destination, FileError> {
+/// Resolves a Markdown destination relative to the current file without I/O.
+/// Local paths and fragments are decoded once. Unsafe schemes, invalid UTF-8
+/// escapes, absolute paths and attempts to traverse above the root are rejected.
+pub fn resolve(current: &RootRelativePath, target: &str) -> Result<Destination, FileError> {
     match classify_target(target) {
         TargetKind::Blocked => return Err(FileError::Forbidden(target.to_owned())),
         TargetKind::External => {
@@ -407,7 +499,7 @@ pub(crate) fn resolve(current: &RootRelativePath, target: &str) -> Result<Destin
         anchor,
     })
 }
-pub(crate) fn decode(input: &str) -> Result<String, FileError> {
+fn decode(input: &str) -> Result<String, FileError> {
     let value = percent_encoding::percent_decode_str(input)
         .decode_utf8()
         .map_err(|_| FileError::Forbidden(input.to_owned()))?;
@@ -416,10 +508,6 @@ pub(crate) fn decode(input: &str) -> Result<String, FileError> {
     }
     Ok(value.into_owned())
 }
-pub(crate) fn encode(input: &str) -> String {
-    percent_encoding::utf8_percent_encode(input, percent_encoding::NON_ALPHANUMERIC).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

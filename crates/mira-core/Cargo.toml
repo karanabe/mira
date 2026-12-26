@@ -1,0 +1,34 @@
+[package]
+name = "mira-core"
+description = "Read-only Markdown repositories, source snapshots, search and optional change detection"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+watch = ["dep:notify", "dep:tokio"]
+
+[dependencies]
+markdown-model.workspace = true
+blake3 = "1.8"
+cap-std = "4"
+ignore = "0.4"
+percent-encoding = "2.3"
+notify = { version = "9.0.1", optional = true }
+tokio = { version = "1.52", features = ["macros", "rt", "sync", "time"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[example]]
+name = "section"
+test = true

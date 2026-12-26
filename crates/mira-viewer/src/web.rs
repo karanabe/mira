@@ -1,10 +1,9 @@
 use crate::{
     AppError,
     cli::{Args, BaseColor},
-    files,
-    repository::{Shared, Update},
 };
 use futures_util::Stream;
+use mira_core::{FileError, RootRelativePath, SharedRepository, Update};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
@@ -23,7 +22,7 @@ use topcoat::{
 
 #[derive(Clone)]
 struct Web {
-    shared: Shared,
+    shared: SharedRepository,
     updates: watch::Receiver<Update>,
     authorities: Vec<String>,
     notifications: bool,
@@ -31,7 +30,7 @@ struct Web {
     stop: watch::Receiver<bool>,
 }
 pub(crate) async fn run(
-    shared: Shared,
+    shared: SharedRepository,
     updates: watch::Receiver<Update>,
     args: &Args,
 ) -> Result<(), AppError> {
@@ -214,18 +213,19 @@ async fn styles() -> topcoat::Result<Response> {
 #[route(GET "/api/state")]
 async fn state(cx: &Cx) -> topcoat::Result<Response> {
     let web = app_context::<Web>(cx);
-    let notifications = web.notifications;
-    let snapshot = web
-        .shared
-        .access(move |r| r.snapshot(notifications))
-        .await?;
+    let snapshot = web.shared.access(|r| r.snapshot()).await?;
     Ok(response(
         StatusCode::OK,
         "application/json",
-        serde_json::to_vec(&snapshot)?,
+        serde_json::to_vec(&serde_json::json!({
+            "revision": snapshot.revision.get(),
+            "files": snapshot.files.iter().map(RootRelativePath::as_str).collect::<Vec<_>>(),
+            "issue": snapshot.issue,
+            "notifications": web.notifications,
+        }))?,
     ))
 }
-fn query_path(cx: &Cx) -> Result<files::RootRelativePath, files::FileError> {
+fn query_path(cx: &Cx) -> Result<RootRelativePath, FileError> {
     let query = request::uri(cx).query().unwrap_or_default();
     let mut values = query
         .split('&')
@@ -233,16 +233,16 @@ fn query_path(cx: &Cx) -> Result<files::RootRelativePath, files::FileError> {
         .filter(|(k, _)| *k == "path");
     let (_, value) = values
         .next()
-        .ok_or_else(|| files::FileError::Forbidden("missing path".into()))?;
+        .ok_or_else(|| FileError::Forbidden("missing path".into()))?;
     if values.next().is_some() {
-        return Err(files::FileError::Forbidden("duplicate path".into()));
+        return Err(FileError::Forbidden("duplicate path".into()));
     }
-    files::RootRelativePath::new(files::decode(value)?)
+    RootRelativePath::from_encoded(value)
 }
-fn file_error(error: files::FileError) -> Response {
+fn file_error(error: FileError) -> Response {
     let status = match error {
-        files::FileError::Forbidden(_) => StatusCode::NOT_FOUND,
-        files::FileError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+        FileError::Forbidden(_) => StatusCode::NOT_FOUND,
+        FileError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
     response(status, "text/plain; charset=utf-8", error.to_string())
@@ -253,12 +253,22 @@ async fn document(cx: &Cx) -> topcoat::Result<Response> {
         Ok(path) => path,
         Err(e) => return Ok(file_error(e)),
     };
-    let result = app_context::<Web>(cx).shared.access(move |r| {
-        r.document(&path).map(|doc| {
-            let revision = r.update().revision;
-            serde_json::json!({ "path": path, "revision": revision, "html": crate::html::render(&doc, &path, revision), "headings": doc.headings().iter().map(|h| serde_json::json!({"id": h.id().as_str(), "text": h.text(), "level": h.level().get()})).collect::<Vec<_>>() })
+    let result = app_context::<Web>(cx)
+        .shared
+        .access(move |r| {
+            r.document(&path).map(|doc| {
+                let revision = r.update().revision;
+                serde_json::json!({
+                    "path": path.as_str(),
+                    "revision": revision.get(),
+                    "html": crate::html::render(&doc, &path, revision),
+                    "headings": doc.headings().iter().map(|h| serde_json::json!({
+                        "id": h.id().as_str(), "text": h.text(), "level": h.level().get()
+                    })).collect::<Vec<_>>()
+                })
+            })
         })
-    }).await?;
+        .await?;
     match result {
         Ok(value) => Ok(response(
             StatusCode::OK,
@@ -320,7 +330,11 @@ fn event_stream(
                     "update"
                 })
                 .id(update.revision.to_string())
-                .data(serde_json::to_string(&update).unwrap_or_else(|_| "{}".into()));
+                .data(serde_json::json!({
+                    "revision": update.revision.get(),
+                    "changed": update.changed.iter().map(RootRelativePath::as_str).collect::<Vec<_>>(),
+                    "issue": update.issue,
+                }).to_string());
             Some((Ok(event), (updates, stop, StreamPhase::Updates)))
         },
     )
@@ -379,7 +393,7 @@ mod tests {
         assert!(stream.next().await.unwrap().is_ok());
         for revision in 1..1000 {
             tx.send_replace(Update {
-                revision: crate::repository::Revision::new(revision),
+                revision: mira_core::Revision::new(revision),
                 ..Update::default()
             });
         }

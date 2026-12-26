@@ -1403,21 +1403,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "mira-viewer"
-version = "0.3.0"
+name = "mira-core"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "cap-std",
- "clap",
- "futures-util",
  "ignore",
  "markdown-model",
- "markdown-ratatui",
  "notify",
+ "percent-encoding",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "mira-viewer"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "futures-util",
+ "markdown-model",
+ "markdown-ratatui",
+ "mira-core",
  "open",
  "percent-encoding",
  "ratatui",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",

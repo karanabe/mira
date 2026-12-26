@@ -3,13 +3,12 @@ mod navigation;
 mod search;
 mod workspace_search;
 
-use crate::{
-    AppError,
-    files::{Anchor, Destination, RootRelativePath, resolve},
-    repository::{Shared, Update},
-};
+use crate::AppError;
 use directory::Directory;
 use markdown_ratatui::{DocumentRow, MarkdownView, ViewState, sanitize_terminal_text};
+use mira_core::{
+    Anchor, Destination, Revision, RootRelativePath, SharedRepository, Update, resolve,
+};
 use navigation::Navigation;
 use ratatui::{
     Frame,
@@ -68,7 +67,8 @@ struct Visit {
     cursor: Cursor,
 }
 struct Browser {
-    shared: Shared,
+    shared: SharedRepository,
+    revision: Revision,
     files: Vec<RootRelativePath>,
     path: Option<RootRelativePath>,
     markdown: Option<MarkdownView>,
@@ -95,11 +95,12 @@ struct Browser {
     height: u16,
 }
 impl Browser {
-    async fn new(shared: Shared, notifications: bool) -> Result<Self, AppError> {
-        let snapshot = shared.access(move |r| r.snapshot(notifications)).await?;
+    async fn new(shared: SharedRepository, notifications: bool) -> Result<Self, AppError> {
+        let snapshot = shared.access(|r| r.snapshot()).await?;
         let path = preferred(&snapshot.files);
         let mut browser = Self {
             shared,
+            revision: snapshot.revision,
             files: snapshot.files,
             path: None,
             markdown: None,
@@ -203,11 +204,11 @@ impl Browser {
         Ok(())
     }
     async fn refresh(&mut self, update: &Update) -> Result<(), AppError> {
-        let notifications = self.notifications;
-        let snapshot = self
-            .shared
-            .access(move |r| r.snapshot(notifications))
-            .await?;
+        let snapshot = self.shared.access(|r| r.snapshot()).await?;
+        // The watch channel can coalesce updates. A gap makes the latest
+        // changed-path list insufficient to decide which views are stale.
+        let gap = update.revision.get().saturating_sub(self.revision.get()) > 1;
+        self.revision = update.revision;
         let selected = self
             .file_state
             .selected()
@@ -222,7 +223,7 @@ impl Browser {
         self.directory.selected = tree_path
             .and_then(|path| entries.iter().position(|entry| entry.path == path))
             .unwrap_or(0);
-        if self.panel == Panel::Workspace && !update.changed.is_empty() {
+        if self.panel == Panel::Workspace && (gap || !update.changed.is_empty()) {
             self.schedule_workspace();
         }
         self.file_state
@@ -251,6 +252,7 @@ impl Browser {
             .path
             .as_ref()
             .is_some_and(|path| update.changed.contains(path))
+            || gap
             || self.markdown.is_none()
         {
             let cursor_offset = self
@@ -1152,7 +1154,7 @@ const HELP: &str = "
 ";
 
 pub(crate) async fn run(
-    shared: Shared,
+    shared: SharedRepository,
     mut updates: watch::Receiver<Update>,
     notifications: bool,
 ) -> Result<(), AppError> {
@@ -1201,7 +1203,7 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::Root, repository::Repository};
+    use mira_core::Repository;
     async fn type_keys(browser: &mut Browser, keys: &str) {
         for c in keys.chars() {
             assert!(
@@ -1230,7 +1232,7 @@ mod tests {
     async fn centered_document_keeps_link_selection_and_search_on_the_label_after_resize() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("README.md"), "## 日本語 [guide](guide.md)").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared, false).await.unwrap();
         screen(&mut browser, 160, 24);
         press(&mut browser, KeyCode::Tab).await;
@@ -1255,7 +1257,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = "alpha 日本語 beta\n\n".repeat(80);
         std::fs::write(dir.path().join("README.md"), &source).unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared, false).await.unwrap();
         screen(&mut browser, 60, 14);
         type_keys(&mut browser, "12j").await;
@@ -1306,7 +1308,7 @@ mod tests {
             "# Home\n\n日本語 and 日本語\n\nother\n\n日本語",
         )
         .unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared.clone(), false).await.unwrap();
         screen(&mut browser, 60, 14);
         type_keys(&mut browser, "/日本語").await;
@@ -1337,7 +1339,7 @@ mod tests {
         std::fs::write(dir.path().join("README.md"), "# Changed\n\nNo results now").unwrap();
         let update = shared
             .access(|r| {
-                r.refresh(None).unwrap();
+                r.refresh().unwrap();
                 r.update()
             })
             .await
@@ -1354,7 +1356,7 @@ mod tests {
         for name in ["README.md", "日本語.md", "quiet.md", "quick.md"] {
             std::fs::write(dir.path().join(name), "# Document").unwrap();
         }
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared, false).await.unwrap();
         type_keys(&mut browser, " ff").await;
         type_keys(&mut browser, "qui").await;
@@ -1403,7 +1405,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("docs/deep")).unwrap();
         std::fs::write(dir.path().join("README.md"), "alpha q beta\n\nalpha").unwrap();
         std::fs::write(dir.path().join("docs/deep/guide.md"), "# Guide").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared, false).await.unwrap();
         screen(&mut browser, 90, 24);
         type_keys(&mut browser, " ").await;
@@ -1476,7 +1478,7 @@ mod tests {
             "# Guide\n\n日本語 and 日本語\n\nTail",
         )
         .unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared.clone(), false).await.unwrap();
         screen(&mut browser, 100, 24);
         type_keys(&mut browser, " fg日本語").await;
@@ -1509,7 +1511,7 @@ mod tests {
         std::fs::write(dir.path().join("docs/guide.md"), "# Removed all matches").unwrap();
         let update = shared
             .access(|r| {
-                r.refresh(None).unwrap();
+                r.refresh().unwrap();
                 r.update()
             })
             .await
@@ -1540,7 +1542,7 @@ mod tests {
         );
         std::fs::write(dir.path().join("README.md"), &text).unwrap();
         std::fs::write(dir.path().join("other.md"), "# Destination\n\nsecond").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared.clone(), true).await.unwrap();
         browser.width = 60;
         browser.height = 10;
@@ -1554,7 +1556,7 @@ mod tests {
         .unwrap();
         let update = shared
             .access(|r| {
-                r.refresh(None).unwrap();
+                r.refresh().unwrap();
                 r.update()
             })
             .await
@@ -1597,7 +1599,7 @@ mod tests {
         std::fs::remove_file(dir.path().join("README.md")).unwrap();
         let update = shared
             .access(|r| {
-                r.refresh(None).unwrap();
+                r.refresh().unwrap();
                 r.update()
             })
             .await
@@ -1611,12 +1613,12 @@ mod tests {
     async fn silent_notifications_still_replace_document() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.md"), "# Before").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared.clone(), false).await.unwrap();
         std::fs::write(dir.path().join("a.md"), "# After").unwrap();
         let update = shared
             .access(|r| {
-                r.refresh(None).unwrap();
+                r.refresh().unwrap();
                 r.update()
             })
             .await
@@ -1632,6 +1634,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn coalesced_updates_recheck_the_open_document() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), "# Before").unwrap();
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
+        let mut browser = Browser::new(shared.clone(), true).await.unwrap();
+        let latest = shared
+            .access(|r| {
+                std::fs::write(r.root().join("a.md"), "# After").unwrap();
+                r.refresh().unwrap();
+                std::fs::write(r.root().join("b.md"), "# Other").unwrap();
+                r.refresh().unwrap();
+                r.update()
+            })
+            .await
+            .unwrap();
+        assert_eq!(latest.changed[0].as_str(), "b.md");
+        browser.refresh(&latest).await.unwrap();
+        assert_eq!(
+            browser.markdown.as_ref().unwrap().document().headings()[0].text(),
+            "After"
+        );
+    }
+
+    #[tokio::test]
     async fn unsupported_local_links_do_not_replace_the_document() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -1640,7 +1666,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.path().join("settings.toml"), "secret = true").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared, true).await.unwrap();
         browser.select_link(false).unwrap();
         browser.follow().await.unwrap();
@@ -1653,7 +1679,7 @@ mod tests {
     async fn clearing_an_issue_restores_status_when_notifications_are_silent() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("README.md"), "# Home").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
         let mut browser = Browser::new(shared, false).await.unwrap();
         browser.status = "Reload failed".into();
         browser.refresh(&Update::default()).await.unwrap();

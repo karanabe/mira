@@ -13,6 +13,7 @@ repository.workspace = true
 name = "mira"
 path = "src/main.rs"
 [dependencies]
+mira-core = { workspace = true, features = ["watch"] }
 markdown-model.workspace = true
 markdown-ratatui.workspace = true
 ratatui.workspace = true
@@ -22,14 +23,9 @@ clap = { version = "4.6", features = ["derive"] }
 tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs"] }
 topcoat = { version = "=0.10.0", default-features = false, features = ["serve", "sse"] }
 futures-util = "0.3"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ignore = "0.4"
-notify = "9.0.1"
 percent-encoding = "2.3"
-blake3 = "1.8"
 open = "5.3"
-cap-std = "4"
 [dev-dependencies]
 tempfile = "3"
 [lints]

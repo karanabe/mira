@@ -5,7 +5,7 @@ and add tests at the lowest layer that owns the behavior.
 
 ## Development setup
 
-The complete Mira application requires Rust 1.98 or newer. The reusable
+The Mira application and `mira-core` require Rust 1.98 or newer. The reusable
 `markdown-model` and `markdown-ratatui` packages declare Rust 1.88 as their
 MSRV; public library changes should also be checked with that toolchain. Clone
 or check out the repository, then run:
@@ -15,17 +15,22 @@ cargo build --workspace
 cargo test --workspace --all-features
 ```
 
-The workspace contains two reusable libraries and one application:
+The workspace contains three reusable libraries and one application.
 
 - `markdown-model` owns the parsed, renderer-independent document model.
+- [`mira-core`](crates/mira-core/README.md) owns discovery, containment,
+  snapshots, link resolution, image validation and source search. Its optional
+  `watch` feature handles native notifications, polling and shared access.
 - `markdown-ratatui` owns terminal-cell layout and rendering.
-- `mira-viewer` owns filesystem access, watching, the TUI and the Web UI.
-  Its `tui::directory` module derives the directory tree from discovered paths;
-  `tui::workspace_search` owns debouncing, cancellation and bounded cross-file
-  results. Each search reads through the repository and performs layout/search
-  on blocking workers, using the same rendered-text matcher as document search.
-  Panel/leader/input transitions remain owned by the TUI; the repository's
-  discovery and containment policy is shared by both interfaces.
+- `mira-viewer` owns the CLI, TUI and Web UI. Both interfaces use the same
+  core repository. The TUI builds the directory tree from discovered paths
+  and searches rendered lines for navigation at the current terminal width.
+
+For code previously using the viewer's private modules, open a repository with
+`Repository::open(root, include_ignored)`, call `snapshot()` for the file list
+and use `document_snapshot()` wherever source offsets matter. Keep display
+preferences and serialization in the consumer. Use `refresh()` for manual
+updates or start a `WatchTask` on a `SharedRepository`.
 
 ## Before submitting a change
 
@@ -35,6 +40,7 @@ Run the same required checks as CI:
 cargo fmt --all -- --check
 cargo check --workspace --all-features
 cargo test --workspace --all-features
+cargo test -p mira-core --no-default-features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 ```

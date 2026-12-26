@@ -1,4 +1,3 @@
-use crate::watch::WatchMode;
 use clap::{Parser, ValueEnum};
 use std::{fmt, net::IpAddr, path::PathBuf, time::Duration};
 
@@ -6,6 +5,19 @@ use std::{fmt, net::IpAddr, path::PathBuf, time::Duration};
 pub(crate) enum Ui {
     Tui,
     Web,
+}
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum WatchMode {
+    Native,
+    Poll,
+}
+impl From<WatchMode> for mira_core::WatchMode {
+    fn from(value: WatchMode) -> Self {
+        match value {
+            WatchMode::Native => Self::Native,
+            WatchMode::Poll => Self::Poll,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub(crate) enum BaseColor {

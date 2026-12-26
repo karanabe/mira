@@ -37,8 +37,10 @@ mira --ui web --open
 - [Usage guides](https://mira.foundation2.dev/) in English and
   [Japanese](https://mira.foundation2.dev/ja/), with a hands-on example
 - [Contributing](CONTRIBUTING.md): development and tests
-- Reusable libraries: [markdown-model](crates/markdown-model/README.md) and
-  [markdown-ratatui](crates/markdown-ratatui/README.md)
+- [mira-core](crates/mira-core/README.md) for document discovery, source
+  snapshots, search and change detection in Rust applications
+- [markdown-model](crates/markdown-model/README.md) for parsing and
+  [markdown-ratatui](crates/markdown-ratatui/README.md) for terminal rendering
 
 ### License
 

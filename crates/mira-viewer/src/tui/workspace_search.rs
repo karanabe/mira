@@ -1,8 +1,9 @@
 //! Debounced, cancellable search across discovered Markdown documents. Each
 //! file is read through the repository; layout/search work runs off the UI task.
 use super::search::Search;
-use crate::{AppError, files::RootRelativePath, repository::Shared};
+use crate::AppError;
 use markdown_ratatui::MarkdownView;
+use mira_core::{RootRelativePath, SharedRepository};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
@@ -23,7 +24,7 @@ pub(super) struct Results {
     pub truncated: bool,
 }
 struct Request {
-    shared: Shared,
+    shared: SharedRepository,
     files: Vec<RootRelativePath>,
     query: String,
     width: u16,
@@ -50,7 +51,7 @@ impl WorkspaceSearch {
     }
     pub fn schedule(
         &mut self,
-        shared: Shared,
+        shared: SharedRepository,
         files: Vec<RootRelativePath>,
         query: String,
         width: u16,
@@ -172,7 +173,7 @@ async fn scan(request: Request) -> Result<Results, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::Root, repository::Repository};
+    use mira_core::Repository;
     #[tokio::test]
     async fn search_uses_discovery_and_reports_limits_and_unavailable_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -181,8 +182,8 @@ mod tests {
         std::fs::write(dir.path().join(".ignore"), "ignored.md\n").unwrap();
         std::fs::write(dir.path().join("ignored.md"), "日本語").unwrap();
         std::fs::write(dir.path().join("code.rs"), "日本語").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
-        let files = shared.access(|r| r.snapshot(false).files).await.unwrap();
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
+        let files = shared.access(|r| r.snapshot().files).await.unwrap();
         let request = |query: &str| Request {
             shared: shared.clone(),
             files: files.clone(),
@@ -207,8 +208,8 @@ mod tests {
     async fn new_query_or_close_cancels_old_results() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.md"), "alpha beta").unwrap();
-        let shared = Shared::new(Repository::new(Root::new(dir.path(), false).unwrap()).unwrap());
-        let files = shared.access(|r| r.snapshot(false).files).await.unwrap();
+        let shared = SharedRepository::new(Repository::open(dir.path(), false).unwrap());
+        let files = shared.access(|r| r.snapshot().files).await.unwrap();
         let mut search = WorkspaceSearch::default();
         search.schedule(shared.clone(), files.clone(), "alpha".into(), 60);
         search.pending.as_mut().unwrap().ready = Instant::now();

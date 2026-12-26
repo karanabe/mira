@@ -1,6 +1,6 @@
 //! Directory navigation over the discovered Markdown paths. No independent
 //! filesystem reads: ignore rules and containment stay with the repository.
-use crate::files::RootRelativePath;
+use mira_core::RootRelativePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

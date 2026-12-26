@@ -1,13 +1,14 @@
 //! HTML generation consumes the common model; this module has no framework types.
-use crate::{
-    files::{Anchor, Destination, ImageFormat, RootRelativePath, encode, resolve},
-    repository::Revision,
-};
 use markdown_model::{
     Alignment, Block, BlockKind, Document, Inline, InlineKind, ListKind, TableCell, TaskState,
     plain_text,
 };
+use mira_core::{Anchor, Destination, ImageFormat, Revision, RootRelativePath, resolve};
 use std::fmt::Write;
+
+fn encode(input: &str) -> String {
+    percent_encoding::utf8_percent_encode(input, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
 
 pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
